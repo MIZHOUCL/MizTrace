@@ -8,7 +8,7 @@ import path from 'node:path';
 import { dbPath, ensureDataDir } from './config.js';
 import { snapshotJournal } from './journal-history.js';
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 const MIGRATIONS = [
   {
@@ -146,6 +146,10 @@ const MIGRATIONS = [
       template TEXT NOT NULL, title TEXT NOT NULL, markdown TEXT NOT NULL, metadata_json TEXT NOT NULL,
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     ); CREATE INDEX idx_reports_period ON reports(start_date, end_date);`,
+  },
+  {
+    version: 8,
+    sql: 'SELECT 1;',
   },
 ];
 

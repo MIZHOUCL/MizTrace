@@ -29,7 +29,7 @@ import { installShellHook } from '../collect/shell.js';
 import { templatesOf, pickTemplate, BUILTIN_TEMPLATES } from '../ai/templates.js';
 import { sourceDiscovery } from './source-discovery.js';
 import { normalizeLibraryRoots } from '../journal-roots.js';
-import { listLibraryDocuments, readLibraryDocument, createLibraryDocument, saveLibraryDocument, libraryHistory, journalSaveRevision } from '../journal-library.js';
+import { listLibraryDocuments, searchLibraryDocuments, readLibraryDocument, createLibraryDocument, saveLibraryDocument, libraryHistory, journalSaveRevision } from '../journal-library.js';
 import { journalError } from '../journal-files.js';
 import { reportSources, selectedReportSources } from '../reports.js';
 import { REPORT_TEMPLATES, reportTemplatesOf, pickReportTemplate, normalizeReportTemplates } from '../report-templates.js';
@@ -358,6 +358,9 @@ export async function startServer(opts) {
     },
     async 'PUT /api/journals/document'(q, body) {
       return saveLibraryDocument(db, cfg, body);
+    },
+    async 'GET /api/journals/search'(q) {
+      return searchLibraryDocuments(db, cfg, q.get('q'), q.get('kind') || 'all');
     },
     async 'GET /api/journals/history'(q) {
       return libraryHistory(db, cfg, q.get('id'), q.get('revision'));

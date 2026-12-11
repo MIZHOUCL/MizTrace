@@ -9,6 +9,8 @@ import { MAX_JOURNAL_BYTES, digest, journalError, journalRoot, checkedJournalPat
 import { listReports, readReport, saveReport } from './report-store.js';
 
 const MAX_ENTRIES = 2000;
+const MAX_SEARCH_RESULTS = 1000;
+const SEARCHABLE_KINDS = new Set(['all', 'file', 'journal', 'draft', 'report']);
 const normalize = (s) => String(s ?? '').replace(/\r\n/g, '\n').trimEnd();
 const same = (a, b) => normalize(a) === normalize(b);
 const titleOf = (md, fallback) => String(md ?? '').match(/^#\s+(.+)$/m)?.[1]?.trim().slice(0, 160) || fallback;
@@ -105,6 +107,57 @@ export function listLibraryDocuments(db, cfg) {
   documents.push(...listReports(db));
   documents.sort((a, b) => (b.date || b.updatedAt || '').localeCompare(a.date || a.updatedAt || '') || b.updatedAt.localeCompare(a.updatedAt));
   return { documents, warnings, directories: cfg.journalLibrary?.roots ?? [] };
+}
+
+export function searchLibraryDocuments(db, cfg, query, kind = 'all') {
+  if (typeof query !== 'string' || !query.trim() || query.trim().length > 120) {
+    throw journalError('请输入 1 到 120 个字符的搜索内容');
+  }
+  if (!SEARCHABLE_KINDS.has(kind)) throw journalError('日记类型无效');
+  const needle = query.trim().toLocaleLowerCase('en-US');
+  const { documents, warnings } = listLibraryDocuments(db, cfg);
+  const hits = [];
+  let total = 0;
+  const addHit = (hit) => {
+    total++;
+    if (hits.length < MAX_SEARCH_RESULTS) hits.push(hit);
+  };
+
+  for (const entry of documents) {
+    if (kind !== 'all' && entry.kind !== kind) continue;
+    let doc;
+    try { doc = readLibraryDocument(db, cfg, entry.id); }
+    catch { warnings.push('《' + entry.title + '》读取失败，已跳过。'); continue; }
+
+    for (const [field, value] of [['title', doc.title], ['date', doc.date], ['path', doc.relativePath]]) {
+      if (value && value.toLocaleLowerCase('en-US').includes(needle)) {
+        addHit({ documentId: doc.id, kind: doc.kind, title: doc.title, date: doc.date, field, line: null, start: null, end: null, excerpt: value });
+      }
+    }
+
+    const markdown = doc.markdown ?? '';
+    const haystack = markdown.toLocaleLowerCase('en-US');
+    let cursor = 0, lineNumber = 1, lineStart = 0, lineEnd = markdown.indexOf('\n');
+    while (cursor <= haystack.length - needle.length) {
+      const start = haystack.indexOf(needle, cursor);
+      if (start < 0) break;
+      while (lineEnd >= 0 && lineEnd < start) {
+        lineStart = lineEnd + 1;
+        lineNumber++;
+        lineEnd = markdown.indexOf('\n', lineStart);
+      }
+      const endOfLine = lineEnd < 0 ? markdown.length : lineEnd;
+      const excerptStart = Math.max(lineStart, start - 100);
+      const excerptEnd = Math.min(endOfLine, start + needle.length + 100);
+      addHit({
+        documentId: doc.id, kind: doc.kind, title: doc.title, date: doc.date, field: 'content', line: lineNumber,
+        start, end: start + needle.length,
+        excerpt: (excerptStart > lineStart ? '…' : '') + markdown.slice(excerptStart, excerptEnd) + (excerptEnd < endOfLine ? '…' : ''),
+      });
+      cursor = start + needle.length;
+    }
+  }
+  return { query: query.trim(), hits, total, truncated: total > MAX_SEARCH_RESULTS, warnings };
 }
 
 export function createLibraryDocument(db, cfg, date) {

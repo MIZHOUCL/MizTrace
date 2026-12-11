@@ -119,6 +119,11 @@ test('日记 API：无需配置模型和目录，支持编辑、冲突检测、�
     const stale = await call('POST', '/api/save', { date, markdown: '# 不应覆盖', revision: day.saveRevision });
     assert.equal(stale.status, 409);
     assert.equal((await (await call('GET', '/api/journals')).json()).documents[0].title, '无目录也能保存');
+    const search = await (await call('GET', '/api/journals/search?q=' + encodeURIComponent('无目录也能保存'))).json();
+    assert.equal(search.total, 2);
+    assert.ok(search.hits.some((hit) => hit.field === 'title'));
+    assert.ok(search.hits.some((hit) => hit.field === 'content'));
+    assert.equal((await fetch('http://127.0.0.1:' + srv.port + '/api/journals/search?q=x')).status, 401);
   } finally { await srv.close(); fs.rmSync(dir, { recursive: true, force: true }); delete process.env.MIZTRACE_DATA_DIR; }
 });
 

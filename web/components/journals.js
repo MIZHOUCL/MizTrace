@@ -12,6 +12,8 @@ export const JournalLibrary = {
   setup(props, { expose, emit }) {
     const L = (zh, en) => lang.value === 'en' ? en : zh;
     const documents = ref([]), warnings = ref([]), search = ref(''), filter = ref('all');
+    const searchResults = ref([]), searchWarnings = ref([]), searchTotal = ref(0), searchTruncated = ref(false);
+    const searchBusy = ref(false), searchError = ref('');
     const selected = ref(null), text = ref(''), savedText = ref(''), editor = ref(null);
     const loading = ref(false), opening = ref(false), saving = ref(false), error = ref(''), message = ref('');
     const mode = ref('split'), newDate = ref(props.today), showCreate = ref(false), history = ref(null);
@@ -29,7 +31,7 @@ export const JournalLibrary = {
         selected.value = null; text.value = ''; savedText.value = '';
       }
     }
-    let request = 0, listRequest = 0, previewTimer;
+    let request = 0, listRequest = 0, searchRequest = 0, previewTimer, searchTimer;
     const previewText = ref('');
     const undo = [], redo = [];
     let lastInput = 0;
@@ -55,6 +57,27 @@ export const JournalLibrary = {
       } catch (e) { if (seq === listRequest) error.value = e.message; }
       finally { if (seq === listRequest) loading.value = false; }
     }
+    function searchAll() {
+      clearTimeout(searchTimer);
+      const query = search.value.trim(), seq = ++searchRequest;
+      searchError.value = ''; searchWarnings.value = [];
+      if (!query) {
+        searchResults.value = []; searchTotal.value = 0; searchTruncated.value = false; searchBusy.value = false;
+        return;
+      }
+      searchResults.value = []; searchTotal.value = 0; searchTruncated.value = false;
+      searchTimer = setTimeout(async () => {
+        searchBusy.value = true;
+        try {
+          const params = new URLSearchParams({ q: query, kind: filter.value });
+          const result = await api('GET', '/api/journals/search?' + params.toString());
+          if (seq !== searchRequest) return;
+          searchResults.value = result.hits; searchTotal.value = result.total;
+          searchTruncated.value = result.truncated; searchWarnings.value = result.warnings;
+        } catch (e) { if (seq === searchRequest) searchError.value = e.message; }
+        finally { if (seq === searchRequest) searchBusy.value = false; }
+      }, 220);
+    }
     function canReplace() {
       if (saving.value) return false;
       return !dirty.value || confirm(L('当前编辑尚未保存。放弃这些修改并继续？', 'Discard the unsaved changes and continue?'));
@@ -64,16 +87,25 @@ export const JournalLibrary = {
       previewText.value = doc.markdown; undo.length = 0; redo.length = 0;
       history.value = null; conflict.value = false; error.value = ''; message.value = '';
     }
-    async function openDocument(id) {
-      if (!canReplace()) return;
+    async function openDocument(id, hit = null) {
+      if (!canReplace()) return false;
       const seq = ++request;
       opening.value = true; error.value = '';
+      let opened = false;
       try {
         const doc = await api('GET', `/api/journals/document?id=${encodeURIComponent(id)}`);
-        if (seq === request) install(doc);
+        if (seq === request) { install(doc); opened = true; }
       } catch (e) { if (seq === request) error.value = e.message; }
       finally { if (seq === request) opening.value = false; }
+      if (opened && hit) {
+        mode.value = 'source';
+        await nextTick();
+        editor.value?.focus();
+        editor.value?.setSelectionRange(Math.min(hit.start, text.value.length), Math.min(hit.end, text.value.length));
+      }
+      return opened;
     }
+    async function openSearchResult(hit) { await openDocument(hit.documentId, hit.start == null ? null : hit); }
     async function openSaved(saved) {
       await refresh();
       const entry = documents.value.find((d) => saved.path && d.path === saved.path && d.kind === 'file');
@@ -173,13 +205,15 @@ export const JournalLibrary = {
     watch(text, (v) => { clearTimeout(previewTimer); previewTimer = setTimeout(() => { previewText.value = v; }, 180); });
     watch(() => props.active, (v) => { if (v) refresh(); });
     watch(() => props.today, (v) => { if (!newDate.value) newDate.value = v; });
+    watch([search, filter], searchAll);
     onMounted(() => { if (props.active) refresh(); document.addEventListener('keydown', keys); window.addEventListener('beforeunload', beforeUnload); window.addEventListener('miztrace-before-update', beforeUnload); });
-    onBeforeUnmount(() => { clearTimeout(previewTimer); request++; listRequest++; document.removeEventListener('keydown', keys); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('miztrace-before-update', beforeUnload); });
-    expose({ openSaved, refresh });
-    return { L, documents, warnings, search, filter, filtered, selected, text, editor, loading, opening, saving, error, message,
+    onBeforeUnmount(() => { clearTimeout(previewTimer); clearTimeout(searchTimer); request++; listRequest++; searchRequest++; document.removeEventListener('keydown', keys); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('miztrace-before-update', beforeUnload); });
+    expose({ openSaved, openDocument, refresh });
+    const searchFieldName = (field) => ({ content: L('正文', 'Content'), title: L('标题', 'Title'), date: L('日期', 'Date'), path: L('路径', 'Path') })[field];
+    return { L, documents, warnings, search, filter, filtered, searchResults, searchWarnings, searchTotal, searchTruncated, searchBusy, searchError, searchFieldName, selected, text, editor, loading, opening, saving, error, message,
       directories, managing, listCollapsed, toggleList, directoriesChanged, canChangeDirectories: () => !dirty.value && !saving.value && !opening.value,
       mode, newDate, showCreate, history, conflict, historyBusy, dirty, html, charCount, kindName, timeLabel,
-      refresh, openDocument, create, save, download, input, format, undoEdit, showHistory, restore, onPreviewClick };
+      refresh, openDocument, openSearchResult, create, save, download, input, format, undoEdit, showHistory, restore, onPreviewClick };
   },
   template: `
   <section class="journal-library" :aria-label="L('日记库', 'Journal library')">
@@ -195,13 +229,27 @@ export const JournalLibrary = {
         <div class="journal-list-heading"><strong v-if="!listCollapsed">{{ L('全部记录', 'All entries') }}</strong><button class="btn small quiet" @click="toggleList" :aria-expanded="!listCollapsed" :aria-label="listCollapsed ? L('展开日记列表', 'Expand journal list') : L('收起日记列表', 'Collapse journal list')" :title="listCollapsed ? L('展开日记列表', 'Expand journal list') : L('收起日记列表', 'Collapse journal list')">{{ listCollapsed ? '›' : '‹' }}</button></div>
         <button v-if="listCollapsed" class="btn small quiet collapsed-folders" @click="managing=true" :title="L('管理日记目录', 'Journal folders')" :aria-label="L('管理日记目录', 'Journal folders')">▤</button>
         <template v-if="!listCollapsed">
-        <div class="journal-search"><input type="search" v-model="search" :placeholder="L('搜索标题、日期或文件名…', 'Search title, date or filename…')" :aria-label="L('搜索日记', 'Search journals')"><select v-model="filter" :aria-label="L('日记类型', 'Entry type')"><option value="all">{{ L('全部记录', 'All entries') }}</option><option value="file">{{ kindName('file') }}</option><option value="journal">{{ kindName('journal') }}</option><option value="draft">{{ kindName('draft') }}</option><option value="report">{{ kindName('report') }}</option></select></div>
-        <div class="journal-entries" :aria-busy="loading">
+        <div class="journal-search"><input type="search" v-model="search" maxlength="120" :placeholder="L('搜索标题、正文、日期或路径…', 'Search titles, content, dates or paths…')" :aria-label="L('全局搜索日记', 'Search all entries')"><select v-model="filter" :aria-label="L('日记类型', 'Entry type')"><option value="all">{{ L('全部记录', 'All entries') }}</option><option value="file">{{ kindName('file') }}</option><option value="journal">{{ kindName('journal') }}</option><option value="draft">{{ kindName('draft') }}</option><option value="report">{{ kindName('report') }}</option></select></div>
+        <div class="journal-entries" :aria-busy="loading || searchBusy">
+          <template v-if="search.trim()">
+          <p class="fine list-empty" v-if="searchBusy">{{ L('正在搜索全部记录…', 'Searching all entries…') }}</p>
+          <p class="fine list-empty" v-else-if="searchError" role="alert">{{ searchError }}</p>
+          <p class="fine list-empty" v-else-if="!searchResults.length">{{ L('没有找到匹配内容。', 'No matching entries.') }}</p>
+          <button v-for="hit in searchResults" :key="hit.documentId + ':' + hit.field + ':' + hit.start" class="journal-entry search-result" :class="{selected: selected?.id === hit.documentId}" :aria-current="selected?.id === hit.documentId ? 'true' : undefined" :disabled="saving || opening" @click="openSearchResult(hit)">
+            <span class="entry-date">{{ hit.date || L('未标注日期', 'Undated') }}<i v-if="selected?.id === hit.documentId && dirty" :title="L('未保存', 'Unsaved')"></i></span>
+            <strong>{{ hit.title }}</strong><span class="entry-source">{{ kindName(hit.kind) }} · {{ searchFieldName(hit.field) }}<template v-if="hit.line"> · {{ L('第', 'Line ') }}{{ hit.line }}{{ L('行', '') }}</template></span>
+            <small class="search-excerpt">{{ hit.excerpt }}</small>
+          </button>
+          <p class="fine list-empty" v-if="!searchBusy && searchTotal">{{ searchTotal }} {{ L('处命中', 'matches') }}<span v-if="searchTruncated"> · {{ L('仅显示前 1000 处', 'showing the first 1,000') }}</span></p>
+          <p v-for="warning in searchWarnings" :key="warning" class="library-notice">{{ warning }}</p>
+          </template>
+          <template v-else>
           <p class="fine list-empty" v-if="loading && !documents.length">{{ L('正在读取日记…', 'Loading entries…') }}</p>
           <p class="fine list-empty" v-else-if="!filtered.length">{{ documents.length ? L('没有匹配的记录。', 'No matching entries.') : L('这里还没有日记。新建第一篇，或点击下面的「管理日记目录」选择文件夹。', 'Create an entry or choose folders below.') }}</p>
           <button v-for="doc in filtered" :key="doc.id" class="journal-entry" :class="{selected: selected?.id === doc.id}" :aria-current="selected?.id === doc.id ? 'true' : undefined" :disabled="saving || opening" @click="openDocument(doc.id)">
             <span class="entry-date">{{ doc.date || L('未标注日期', 'Undated') }}<i v-if="selected?.id === doc.id && dirty" :title="L('未保存', 'Unsaved')"></i></span><strong>{{ doc.title }}</strong><span class="entry-source">{{ kindName(doc.kind) }}</span><small v-if="doc.relativePath">{{ doc.relativePath }}</small>
           </button>
+          </template>
         </div>
         <footer class="journal-list-footer"><span class="fine">{{ directories.length }} {{ L('个目录 · Markdown + 本地记录', 'folders · Markdown + local entries') }}</span><button class="btn small quiet" @click="managing=true">{{ L('管理日记目录', 'Journal folders') }} ↗</button></footer>
         </template>

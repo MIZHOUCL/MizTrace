@@ -175,6 +175,7 @@ small { font-size: 12px; }
 .entry-date i { width: 6px; height: 6px; background: #ad7d20; border-radius: 50%; }
 .entry-source { font-size: 9px; color: #7e8b6e; background: #e7ecde; border-radius: 4px; padding: 1px 5px; }
 .journal-entry small { font-size: 10px; color: var(--muted); margin-top: 5px; overflow-wrap: anywhere; }
+.search-result .search-excerpt { display: block; border-left: 2px solid var(--line-2); padding-left: 7px; line-height: 1.55; white-space: pre-wrap; }
 .list-empty { padding: 15px; line-height: 1.9; }
 .journal-list-footer { display: grid; gap: 4px; padding: 15px 12px; border-top: 1px solid var(--line); }
 .journal-list-footer .fine { font-size: 10px; text-align: center; }
@@ -237,18 +238,18 @@ small { font-size: 12px; }
 }
 @media (max-width: 640px) {
   .sidebar-brand > div, .sidebar-label, .sidebar-bottom { display: none; }
-  .sidebar-toggle { position: static; margin-right: 10px; flex: 0 0 24px; }
+  .sidebar-toggle { position: static; margin-right: 0; flex: 0 0 24px; }
   .sidebar-collapsed .module-sidebar { width: auto; padding: 10px 12px; }
   .sidebar-collapsed .app-content { margin-left: 0; }
   .sidebar-collapsed .sidebar-brand { margin: 0 auto 0 0; }
   .module-sidebar { position: static; width: auto; padding: 10px 12px; flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); }
-  .sidebar-brand { margin: 0 auto 0 0; }
+  .sidebar-brand { margin: 0; flex: 0 0 auto; }
   .sidebar-brand img { width: 28px; height: 28px; }
-  .module-sidebar nav { display: flex; gap: 5px; }
-  .module-sidebar nav button { gap: 5px; padding: 6px 9px; width: auto; white-space: nowrap; }
+  .module-sidebar nav { display: flex; flex: 1 1 0; min-width: 0; gap: 4px; }
+  .module-sidebar nav button { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; padding: 5px 2px; width: auto; white-space: normal; }
   .module-sidebar nav button div { display: block; }
   .module-sidebar nav button small { display: none; }
-  .module-sidebar nav button strong { font-size: 11px; }
+  .module-sidebar nav button strong { font-size: 11px; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
   .module-sidebar nav button > span { font-size: 18px; }
   .app-content { margin-left: 0; }
   .journal-library { padding: 18px 12px; }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { openDb, setDraft, setHint } from '../src/db.js';
 import { saveJournal } from '../src/day.js';
-import { listLibraryDocuments, readLibraryDocument, createLibraryDocument, saveLibraryDocument, libraryHistory, journalSaveRevision } from '../src/journal-library.js';
+import { listLibraryDocuments, searchLibraryDocuments, readLibraryDocument, createLibraryDocument, saveLibraryDocument, libraryHistory, journalSaveRevision } from '../src/journal-library.js';
 import { checkedJournalPath, MAX_JOURNAL_BYTES } from '../src/journal-files.js';
 import { normalizeLibraryRoots } from '../src/journal-roots.js';
 
@@ -19,6 +19,26 @@ function setup(t) {
   return { db, cfg, dir };
 }
 const date = '2026-11-27';
+test('日记库全文搜索覆盖正文、标题、日期和路径，可按来源筛选并定位命中行', (t) => {
+  const { db, cfg } = setup(t);
+  const journal = createLibraryDocument(db, cfg, date).document;
+  saveLibraryDocument(db, cfg, { ...journal, markdown: ['# 发布检查', '', '接口响应耗时从 1,000ms 降至 800ms。', '再次检查重试流程。'].join('\n') });
+  fs.mkdirSync(path.join(cfg.out, 'nested'));
+  fs.writeFileSync(path.join(cfg.out, 'nested', '2026-11-28-review.md'), ['# 发布复盘', '', '重试流程已验证。'].join('\n'));
+
+  const bodyHits = searchLibraryDocuments(db, cfg, '重试流程');
+  assert.equal(bodyHits.total, 2);
+  assert.deepEqual(bodyHits.hits.map((hit) => hit.line), [3, 4]);
+  assert.ok(bodyHits.hits.every((hit) => hit.field === 'content' && hit.start >= 0 && hit.end > hit.start));
+  assert.equal(searchLibraryDocuments(db, cfg, '发布检查').hits[0].field, 'title');
+  assert.equal(searchLibraryDocuments(db, cfg, '2026-11-27').hits[0].field, 'date');
+  const pathHit = searchLibraryDocuments(db, cfg, 'nested/2026-11-28').hits[0];
+  assert.equal(pathHit.field, 'path');
+  assert.equal(pathHit.kind, 'file');
+  assert.equal(searchLibraryDocuments(db, cfg, '重试流程', 'journal').total, 1);
+  assert.throws(() => searchLibraryDocuments(db, cfg, ''), /搜索内容/);
+  assert.throws(() => searchLibraryDocuments(db, cfg, 'test', 'unknown'), /类型无效/);
+});
 test('日记库目录独立于 out：多目录、嵌套去重、移除撤销访问且保留文件', (t) => {
   const { db, cfg, dir } = setup(t);
   const a = path.join(dir, 'notes'), b = path.join(dir, 'archive');
