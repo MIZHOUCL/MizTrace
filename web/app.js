@@ -16,15 +16,16 @@ import { JournalLibrary } from './components/journals.js';
 import { AppUpdates } from './components/app-updates.js';
 import { Reports } from './components/reports.js';
 import { ActivityDistribution } from './components/activity.js';
+import { WorkItems } from './components/work-items.js';
 
 const { createApp, ref, computed, reactive, watch, onMounted, nextTick } = window.Vue;
 
 createApp({
-  components: { DayBoard, Drawer, SetupPanel, PreviewModal, SettingsModal, ListView, NotesBox, JournalLibrary, AppUpdates, Reports, ActivityDistribution },
+  components: { DayBoard, Drawer, SetupPanel, PreviewModal, SettingsModal, ListView, NotesBox, JournalLibrary, AppUpdates, Reports, ActivityDistribution, WorkItems },
   setup() {
     const state = reactive({ today: '', tz: '', utcOffset: '', config: null, rootsConfigured: false, setupDone: false, platform: '', home: '', dataDir: '', configPath: '', disclosure: null });
     const date = ref('');
-    const page = ref(['journals', 'reports', 'activity'].includes(localStorage.getItem('mt_page')) ? localStorage.getItem('mt_page') : 'today');
+    const page = ref(['journals', 'reports', 'activity', 'work'].includes(localStorage.getItem('mt_page')) ? localStorage.getItem('mt_page') : 'today');
     const sidebarCollapsed = ref(localStorage.getItem('mt_sidebar_collapsed') === '1');
     function toggleSidebar() {
       sidebarCollapsed.value = !sidebarCollapsed.value;
@@ -485,11 +486,13 @@ createApp({
       <button :class="{active:page==='journals'}" :aria-label="L('日记库', 'Journal library')" :title="L('日记库', 'Journal library')" :aria-current="page==='journals' ? 'page' : undefined" @click="switchPage('journals')"><span aria-hidden="true">▤</span><div><strong>{{ L('日记库', 'Journal library') }}</strong><small>{{ L('回看、编辑与沉淀', 'Read, edit and reflect') }}</small></div></button>
       <button :class="{active:page==='reports'}" :aria-label="L('周报 / 月报', 'Reports')" :title="L('周报 / 月报', 'Reports')" :aria-current="page==='reports' ? 'page' : undefined" @click="switchPage('reports')"><span aria-hidden="true">▥</span><div><strong>{{ L('周报 / 月报', 'Reports') }}</strong><small>{{ L('整理成果与下一步', 'Outcomes and next steps') }}</small></div></button>
       <button :class="{active:page==='activity'}" :aria-label="L('活动分布', 'Activity distribution')" :title="L('活动分布', 'Activity distribution')" :aria-current="page==='activity' ? 'page' : undefined" @click="switchPage('activity')"><span aria-hidden="true">▦</span><div><strong>{{ L('活动分布', 'Activity distribution') }}</strong><small>{{ L('按时间、项目与来源查看', 'Explore dates, projects and sources') }}</small></div></button>
+      <button :class="{active:page==='work'}" :aria-label="L('工作事项', 'Work items')" :title="L('工作事项', 'Work items')" :aria-current="page==='work' ? 'page' : undefined" @click="switchPage('work')"><span aria-hidden="true">⚯</span><div><strong>{{ L('工作事项', 'Work items') }}</strong><small>{{ L('串起跨天工作记录', 'Link traces into experience') }}</small></div></button>
     </nav>
     <div class="sidebar-bottom"><span class="local-dot"></span>{{ L('记录保存在本机', 'Records stored locally') }}</div>
   </aside>
   <div class="app-content">
   <header class="topbar">
+    <span class="section-name" v-if="page==='work'">{{ L('记录 / 工作事项', 'Records / Work items') }}</span>
     <span class="section-name" v-if="page==='journals'">{{ L('记录 / 日记库', 'Records / Library') }}</span>
     <span class="section-name" v-if="page==='reports'">{{ L('回顾 / 周报与月报', 'Review / Reports') }}</span>
     <span class="section-name" v-if="page==='activity'">{{ L('分析 / 活动分布', 'Analysis / Activity distribution') }}</span>
@@ -529,6 +532,7 @@ createApp({
 
   <journal-library v-if="state.config" :config="state.config" v-show="page==='journals'" ref="library" :active="page==='journals'" :today="state.today"></journal-library>
   <reports v-if="state.config" v-show="page==='reports'" :active="page==='reports'" :today="state.today" @edit="editReport" @settings="openSettings"></reports>
+  <work-items v-if="state.config" :config="state.config" v-show="page==='work'" :active="page==='work'" :today="state.today" @open-date="openActivityDate" @collect="switchPage('activity')"></work-items>
   <activity-distribution v-if="state.config" :config="state.config" v-show="page==='activity'" :active="page==='activity'" :today="state.today" @open-date="openActivityDate" @timeline="openTimeline"></activity-distribution>
   <div v-show="page==='today'">
   <main v-if="setupNeeded">

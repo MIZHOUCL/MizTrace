@@ -8,7 +8,7 @@ import path from 'node:path';
 import { dbPath, ensureDataDir } from './config.js';
 import { snapshotJournal } from './journal-history.js';
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 const MIGRATIONS = [
   {
@@ -162,6 +162,16 @@ const MIGRATIONS = [
     ALTER TABLE evidence ADD COLUMN observed_at TEXT;
     ALTER TABLE evidence ADD COLUMN prompt_ref TEXT;`,
   },
+  {
+    version: 10,
+    // 仅存提交文件的指纹。事项修订引用具体证据版本，不复制原始会话或手记。
+    sql: `ALTER TABLE evidence ADD COLUMN file_keys TEXT;
+    CREATE TABLE work_item_revisions (
+      id TEXT NOT NULL, version INTEGER NOT NULL, project_id TEXT NOT NULL,
+      fields_json TEXT NOT NULL, refs_json TEXT NOT NULL, reviewed INTEGER NOT NULL,
+      created_at TEXT NOT NULL, PRIMARY KEY (id, version)
+    );`,
+  },
 ];
 
 /**
@@ -281,6 +291,11 @@ export function upsertEvidence(db, ev, observedAt = null) {
     db.prepare(`UPDATE evidence SET excerpt=?, observed_at=? WHERE source_type=? AND source_ref=? AND local_date=?
       AND occurred_at=? AND project_id=? AND observed_at IS NULL AND excerpt=?`)
       .run(ev.excerpt, observedAt, ev.source_type, ev.source_ref, ev.local_date, ev.occurred_at, ev.project_id ?? null, ev.originalMessage);
+  }
+  if (ev.fileKeys?.length && ['commit', 'svn-commit'].includes(ev.source_type)) {
+    db.prepare(`UPDATE evidence SET file_keys=? WHERE source_type=? AND source_ref=? AND local_date=?
+      AND project_id=? AND occurred_at=? AND file_keys IS NULL`)
+      .run(JSON.stringify(ev.fileKeys), ev.source_type, ev.source_ref, ev.local_date, ev.project_id, ev.occurred_at);
   }
   if (!info.changes && ev.prompt_ref) {
     db.prepare(`UPDATE evidence SET prompt_ref=? WHERE source_type='session-reply' AND source_ref=?

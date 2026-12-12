@@ -29,7 +29,7 @@ export const JournalMaterials = {
         fresh.value = new Set(refresh ? next.filter((e) => !previous.has(e.id)).map((e) => e.id) : []);
         events.value = next;
         checked.value = new Set(next.filter((e) => checked.value.has(e.id) && previous.has(e.id) && !changed.value.has(e.id)).map((e) => e.id));
-        query.value = ''; source.value = ''; limit.value = 40; highlights.value = true;
+        query.value = ''; source.value = ''; limit.value = 40; highlights.value = !props.scope?.eventIds;
         scoped.value = !refresh && Boolean(props.scope);
         if (refresh) summary.value = L('新增 ' + fresh.value.size + ' 条，更新 ' + changed.value.size + ' 条。',
           fresh.value.size + ' added, ' + changed.value.size + ' updated. ') + summary.value;
@@ -68,7 +68,7 @@ export const JournalMaterials = {
   template: `
     <section class="materials" :aria-label="L('当天素材','Day material')">
       <header>
-        <strong>{{ date }} · {{ scoped ? L('这段活动','This block') : L('当天素材','Day material') }}</strong>
+        <strong>{{ date }} · {{ scoped ? (scope?.title || L('这段活动','This block')) : L('当天素材','Day material') }}</strong>
         <button v-if="scoped" class="btn small" @click="scoped=false; source=''; query=''">{{ L('查看全天','Show full day') }}</button>
         <button class="btn small" :title="L('只采集已配置的本机来源，跳过远程 SVN','Local sources only; skips remote SVN')" :disabled="busy || disabled" @click="load(true)">{{ L('重新采集当天','Rescan day') }}</button>
         <button class="btn small quiet" @click="$emit('close')">{{ L('收起','Close') }}</button>

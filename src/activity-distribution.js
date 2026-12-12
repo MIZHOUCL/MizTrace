@@ -70,11 +70,11 @@ function unionMinutes(intervals) {
   return Math.max(0, Math.round(total / 60_000));
 }
 
-function eventId(row) {
+export function eventId(row) {
   return crypto.createHash('sha256').update(row.source_type + '\0' + row.source_ref + '\0' + row.local_date).digest('hex').slice(0, 24);
 }
 
-function displayProject(row) {
+export function displayProject(row) {
   if (row.project_id === 'web') return '浏览记录';
   if (row.project_id === 'notes') return '手记';
   return row.project_name || row.project_id || '未归因';
@@ -86,7 +86,7 @@ function safePathLabel(value) {
   return parts.at(-1) || null;
 }
 
-function eventText(row) {
+export function eventText(row) {
   const name = safePathLabel(row.path_alias);
   const excerpt = String(row.excerpt || '').replace(/\s+/g, ' ').trim();
   const text = name && !excerpt.includes(name) ? [name, excerpt].filter(Boolean).join(' · ') : excerpt;

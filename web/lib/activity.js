@@ -29,6 +29,7 @@ export async function dayEvents(date) {
 }
 export function inScope(event, scope) {
   if (!scope) return true;
+  if (scope.eventIds) return scope.eventIds.includes(event.id);
   const ts = Date.parse(event.occurredAt);
   return event.projectId === scope.projectId && ts >= Date.parse(scope.startAt) && ts <= Date.parse(scope.endAt) &&
     (!scope.source || event.sourceType === scope.source) && (scope.hour == null || event.hour === scope.hour);

@@ -36,6 +36,7 @@ import { REPORT_TEMPLATES, reportTemplatesOf, pickReportTemplate, normalizeRepor
 import { createReport, listReports, readReport, saveReport } from '../report-store.js';
 import { prepareReportPrompt, generateReport, localReport } from '../ai/reports.js';
 import { activityDistribution } from '../activity-distribution.js';
+import { workBoard, saveWorkItem, deleteWorkItem, workHistory, workEvidence, experience } from '../work-items.js';
 
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.md': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
@@ -376,6 +377,15 @@ export async function startServer(opts) {
       dayCache.delete(date);
       return { date, sources: sourcesOf(day) };
     },
+    async 'GET /api/work-items'(q) {
+      return workBoard(db, { from: q.get('from'), to: q.get('to'), today: todayLocalDate(cfg.cutoffHour),
+        excludeProjects: cfg.excludeProjects, timeZone: cfg.effectiveTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone });
+    },
+    async 'PUT /api/work-items'(q, body) { return saveWorkItem(db, body, cfg); },
+    async 'POST /api/work-items/delete'(q, body) { return deleteWorkItem(db, body, cfg); },
+    async 'POST /api/work-items/evidence'(q, body) { return workEvidence(db, body, cfg); },
+    async 'POST /api/work-items/history'(q, body) { return workHistory(db, body, cfg); },
+    async 'POST /api/work-items/experience'(q, body) { return experience(db, body, cfg); },
     async 'GET /api/activity'(q) {
       return activityDistribution(db, {
         from: q.get('from'),

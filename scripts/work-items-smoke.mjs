@@ -1,0 +1,134 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
+import { openDb, upsertEvidence, setNotes } from '../src/db.js';
+import { DEFAULTS, defaultSessionDirs } from '../src/config.js';
+import { applyTimeZone, todayLocalDate } from '../src/time.js';
+import { startServer } from '../src/server/index.js';
+
+const { chromium } = await import(pathToFileURL(process.argv[2]).href);
+const data = fs.mkdtempSync(path.join(os.tmpdir(), 'miztrace-work-smoke-'));
+const oldDataDir = process.env.MIZTRACE_DATA_DIR;
+process.env.MIZTRACE_DATA_DIR = data;
+applyTimeZone('UTC');
+const today = todayLocalDate(0);
+const dbFile = path.join(data, 'work.db');
+const projectRoot = path.join(data, 'project');
+fs.mkdirSync(projectRoot);
+const db = openDb(dbFile);
+db.prepare('INSERT INTO projects (id, name, root_path, created_at) VALUES (?, ?, ?, ?)').run('miztrace', 'MizTrace', data, new Date().toISOString());
+const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+function record(type, ref, date, time, excerpt, extra) {
+  upsertEvidence(db, { source_type: type, source_ref: ref, project_id: 'miztrace', occurred_at: date + 'T' + time + ':00Z', local_date: date, excerpt, ...extra });
+}
+record('session', 's#1', yesterday, '09:20', 'ERP-217 排查订单同步失败的原因，空订单会反复重试');
+record('session-action', 's#2:file:sync-orders.ts', yesterday, '09:45', 'file: sync-orders.ts', { path: 'sync-orders.ts', path_alias: 'sync-orders.ts' });
+record('session-reply', 's#3', yesterday, '10:10', '已加上空订单判断，仍需核对历史数据。', { prompt_ref: 's#1' });
+record('file', 'spec', yesterday, '10:30', '新增「重试边界」「历史订单」', { path_alias: 'ERP-217 接口设计.md' });
+record('commit', 'first', today, '11:10', 'ERP-217 修复订单同步重复重试 · 涉及 sync-orders.ts');
+record('commit', 'other', today, '11:11', '无关条目：优化月度工时统计');
+setNotes(db, today, { entries: [{ id: 'note1', ts: today + 'T12:00:00Z', text: '仓库同事复核三张异常单，结果符合预期。' + '详细记录'.repeat(62) + '最后一行：完成核对' }] });
+db.close();
+const cfg = { ...structuredClone(DEFAULTS), setupDone: true, rootsConfigured: true, roots: [projectRoot], out: null, effectiveTimezone: 'UTC', cutoffHour: 0,
+  journalLibrary: { roots: [] }, fileScan: { ...DEFAULTS.fileScan, enabled: true },
+  sessionDirs: Object.fromEntries(Object.keys(defaultSessionDirs()).map((key) => [key, [path.join(data, 'missing')]])),
+};
+const server = await startServer({ cfg, port: 0, dbFile });
+let browser;
+try {
+  browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  await context.addInitScript(() => localStorage.setItem('mt_page', 'work'));
+  const page = await context.newPage();
+  page.setDefaultTimeout(7000);
+  const errors = [];
+  page.on('pageerror', (error) => { console.error(error.message); errors.push(error.message); });
+  await page.goto(server.url);
+  const workspace = page.locator('.work-page');
+  const button = (name) => workspace.getByRole('button', { name, exact: true });
+  const rows = workspace.locator('.work-row');
+  await rows.nth(4).waitFor();
+  assert.equal(await rows.count(), 5);
+  const titleWidth = () => workspace.getByLabel('事项名称').evaluate((input) => input.clientWidth);
+  assert.ok(await titleWidth() > 350);
+  await page.screenshot({ path: path.join(data, 'work.png'), fullPage: true });
+  await workspace.getByRole('searchbox').fill('ERP-217');
+  assert.equal(await workspace.locator('.work-card mark').count(), 1);
+  await rows.nth(2).getByText('移除').click();
+  await button('＋ 补选记录').click();
+  await workspace.locator('.work-option').filter({ hasText: '仓库同事' }).getByRole('button').click();
+  await button('收起选材').click();
+  await button('展开原文').click();
+  await rows.filter({ hasText: '最后一行：完成核对' }).waitFor();
+  await button('收起原文').click();
+  await workspace.getByLabel('事项名称').fill('订单同步异常处理');
+  await workspace.getByLabel('我的贡献').fill('为同步接口增加幂等校验');
+  await workspace.getByLabel('实际结果').fill('复测时订单未重复写入');
+  await workspace.getByLabel('验证方式').fill('内部复查记录');
+  await button('核实并保存').click();
+  await button('用于项目经历').waitFor();
+  assert.equal(await rows.count(), 5);
+  await page.reload();
+  await button('用于项目经历').click();
+  await workspace.getByLabel('对外项目名称').fill('供应链平台');
+  await workspace.locator('pre').filter({ hasText: '供应链平台' }).waitFor();
+  const [download] = await Promise.all([page.waitForEvent('download'), button('下载 Markdown').click()]);
+  const result = fs.readFileSync(await download.path(), 'utf8');
+  assert.match(result, /供应链平台.*\n\n- 为同步接口增加幂等校验；复测时订单未重复写入/);
+  assert.doesNotMatch(result, /内部|仓库同事|ERP-217|sync-orders/);
+  await page.screenshot({ path: path.join(data, 'experience.png'), fullPage: true });
+  await button('‹ 回到工作事项').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await titleWidth() > 165);
+  const footer = workspace.locator('.work-save'), timeline = workspace.locator('.work-timeline');
+  const timelineBox = await timeline.boundingBox();
+  assert.ok((await footer.boundingBox()).y >= timelineBox.y + timelineBox.height - 1);
+  await page.screenshot({ path: path.join(data, 'mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await button('写这天的日记 ↗').last().click();
+  const materials = page.locator('.materials');
+  await materials.getByText(/仓库同事/).waitFor();
+  assert.equal(await materials.getByRole('checkbox').count(), 2);
+  assert.equal(await materials.getByText(/无关条目/).count(), 0);
+  await page.getByRole('button', { name: '工作事项', exact: true }).click();
+  await button('＋ 手动新建').click();
+  await workspace.locator('.work-option').filter({ hasText: '无关条目' }).getByRole('button').click();
+  await workspace.getByLabel('事项名称').fill('工时统计');
+  await button('保存事项').click();
+  await workspace.locator('.work-card').filter({ hasText: '工时统计' }).waitFor();
+  await button('版本记录').click();
+  await workspace.locator('.work-history').getByText(/v1 · 工时统计/).waitFor();
+  await button('版本记录').click();
+  const extraDb = openDb(dbFile);
+  for (const [type, time] of [['session','15:00'], ['commit','16:00']]) {
+    upsertEvidence(extraDb, { source_type: type, source_ref: 'task-extra', project_id: 'miztrace', occurred_at: today + 'T' + time + ':00Z',
+      local_date: today, excerpt: 'REP-661 增加员工明细' });
+  }
+  extraDb.close();
+  await button('刷新关联').click();
+  await button('发现 1').click();
+  await workspace.getByLabel('并入已有事项').selectOption({ label: '工时统计' });
+  assert.equal(await rows.count(), 3);
+  assert.equal(await workspace.getByLabel('事项名称').inputValue(), '工时统计');
+  await button('保存事项').click();
+  await workspace.getByText(/v2 · 未核实/).waitFor();
+  const reviewDb = openDb(dbFile);
+  setNotes(reviewDb, today, { entries: [{ id: 'note1', ts: today + 'T12:00:00Z', text: '复查结论更正' }] });
+  reviewDb.close();
+  await button('刷新关联').click();
+  await workspace.locator('.work-card').filter({ hasText: '待复核' }).click();
+  assert.equal(await button('用于项目经历').count(), 0);
+  await button('内容有变 · 采用新版').click();
+  await button('核实并保存').click();
+  await button('用于项目经历').waitFor();
+  assert.deepEqual(errors, []);
+  console.log('PASS linking, correction, verification, export, day material, manual creation, mobile layout');
+  console.log('Screenshots:', data);
+} finally {
+  await browser?.close();
+  await server.close();
+  if (oldDataDir == null) delete process.env.MIZTRACE_DATA_DIR; else process.env.MIZTRACE_DATA_DIR = oldDataDir;
+}

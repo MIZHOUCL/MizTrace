@@ -111,7 +111,8 @@ try {
   await editor.press('Control+z');
   assert.equal(await editor.inputValue(), expected);
   await activity.click();
-  await page.locator('.activity-filters').getByLabel('来源').selectOption('commit');
+  const activitySource = page.locator('fieldset.activity-filters').getByLabel('来源');
+  await activitySource.selectOption('commit');
   await page.waitForFunction(() => document.querySelector('.activity-summary article:nth-child(3) strong')?.textContent === '1');
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -155,7 +156,7 @@ try {
   assert.ok(await materials.evaluate((e) => e.scrollWidth <= e.clientWidth));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await activity.click();
-  await page.locator('.activity-filters select').nth(1).selectOption('');
+  await activitySource.selectOption('');
   await page.locator('.activity-catchup button').first().click();
   await materials.getByText(/核对导出表头/).first().waitFor();
   await checks.first().check();

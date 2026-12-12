@@ -7,6 +7,7 @@
  *  unverified —— 无法关联到任何证据
  */
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { localDateOf } from './time.js';
 import { evidenceExists } from './db.js';
 import { outlineText } from './collect/outline.js';
@@ -36,13 +37,26 @@ export const MAX_PROMPTS_SHOWN = 12;
 export const MAX_FILES_SHOWN = 15;
 
 // 只从已有的提交元数据挑文件名。不要把目录、凭据文件、生成物或锁文件补进日记。
-export function commitScope(commit) {
-  const names = new Set();
+function* visibleFiles(commit) {
   for (const file of commit.files ?? []) {
     if (typeof file !== 'string' || /(?:^|[\\/])(?:\.|dist[\\/]|build[\\/]|vendor[\\/]|node_modules[\\/])|=>/.test(file)) continue;
     const name = baseName(file);
     if (!isWorkLike(name) || isSensitiveName(name) || /^(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(name)) continue;
-    names.add(shortLabel(name, 64));
+    yield file;
+  }
+}
+
+// 只在本机用归一化后的完整路径匹配。子目录不同的同名文件不能互相佐证。
+export function fileFingerprint(root, file) {
+  if (!file || (!root && !path.isAbsolute(file))) return null;
+  const full = path.resolve(root || '', file);
+  return createHash('sha256').update(process.platform === 'win32' ? full.toLowerCase() : full).digest('hex').slice(0, 24);
+}
+
+export function commitScope(commit) {
+  const names = new Set();
+  for (const file of visibleFiles(commit)) {
+    names.add(shortLabel(baseName(file), 64));
     if (names.size === 3) break;
   }
   if (!names.size) return '';
@@ -73,9 +87,15 @@ export function evidenceFromGit(repoResult, projectId, cutoffHour, nowIso) {
   }
   for (const c of repoResult.commits) {
     const scope = commitScope(c);
+    const fileKeys = [];
+    if (repoResult.repo) for (const file of visibleFiles(c)) {
+      fileKeys.push(fileFingerprint(repoResult.repo, file));
+      if (fileKeys.length === 128) break;
+    }
     rows.push({
       source_type: c.sourceType ?? commitType,
       source_ref: c.hash,
+      ...(fileKeys.length ? { fileKeys } : {}),
       project_id: projectId,
       occurred_at: c.committedAt,
       local_date: localDateOf(c.committedAt, cutoffHour),
