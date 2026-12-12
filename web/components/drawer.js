@@ -131,6 +131,8 @@ export const Drawer = {
       <span class="lb">
         {{ label(it) }}
         <small v-if="extra(it)" class="x">{{ extra(it) }}</small>
+        <small v-if="it.scope" class="outline">{{ it.scope }}</small>
+        <small v-if="it.change" class="doc-change">{{ it.change }}</small>
         <small v-if="outlineOf(it)" class="outline">{{ outlineOf(it) }}</small>
       </span>
     </li>

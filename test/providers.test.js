@@ -334,3 +334,33 @@ test('claude-code: 一轮里最后一段 text 是回复；tool_result 不算新�
   assert.deepEqual(cc.extractActions({ content: [{ type: 'tool_use', name: 'WebSearch', input: { query: 'node sqlite bigint' } }] }), [{ kind: 'search', value: 'node sqlite bigint' }]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('Codex 长会话保留原始任务与最新结果，不把最后一轮过程说明当作结论', () => {
+  const session = { prompts: [], actions: [], replies: [], msgIndex: 0, seen: new Set() };
+  function message(role, content, phase) {
+    codex.ingest(session, { timestamp: TS, type: 'response_item', payload: { type: 'message', role, content, phase } }, RANGE, 4);
+  }
+  for (let i = 0; i < 56; i++) {
+    message('user', i === 1 ? '继续' : '核对字段 ' + i);
+    message('assistant', '核对结果 ' + i, 'final_answer');
+  }
+  message('user', '再确认新接口');
+  message('assistant', '我去看一下代码', 'commentary');
+  codex.flushReply(session, 4);
+  assert.equal(session.prompts.length, 50);
+  assert.equal(session.prompts[0].text, '核对字段 0');
+  assert.ok(!session.prompts.some((p) => p.text === '继续'));
+  assert.equal(session.replies.at(-1).text, '核对结果 55');
+  assert.equal(session.replies.length, 49);
+  for (const reply of session.replies) {
+    const prompt = session.prompts.find((p) => p.index === reply.promptIndex);
+    assert.equal(prompt.text.split(' ')[1], reply.text.split(' ')[1]);
+  }
+});
+
+test('Codex 只保留可见消息，忽略自动交接文本和其它类型的文本块', () => {
+  assert.equal(codex.extractPrompt({ role: 'user', content: 'Another language model started to solve this problem and produced a summary of its thinking process.' }), null);
+  assert.equal(codex.extractReply({ role: 'assistant', content: [
+    { type: 'reasoning_text', text: '不应采集' }, { type: 'output_text', text: '对齐了工单字段' },
+  ] }), '对齐了工单字段');
+});

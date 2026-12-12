@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { openZip } from '../src/collect/zip.js';
+import { describeChange } from '../src/collect/document-changes.js';
 import { readOutline, decodeText, decodeXml, pdfTitle, outlineText, supportsOutline } from '../src/collect/outline.js';
 
 /** 测试用的最小 zip 写入器：本地头 + 中央目录 + EOCD，deflate 或 store。 */
@@ -131,4 +132,25 @@ test('编码与边界：GB18030 的 txt 能解、不支持的扩展名与不存�
   assert.equal(readOutline(tmpFile('bad.docx', Buffer.from('this is not a zip archive at all'))), null);
   assert.equal(outlineText(null), '');
   assert.equal(outlineText({ kind: 'sheets', items: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }), '工作表：a ／ b ／ c ／ d ／ e 等 7 项');
+});
+
+test('Excel 对比按关系表定位工作表，重排不会误报，变化不泄露单元格内容', () => {
+  const readBook = (value, reverse = false) => {
+    const sheets = ['<sheet name="汇总" r:id="r1"/>', '<sheet r:id="r5" name="交付进度"/>'];
+    const file = tmpFile('交付台账.xlsx', makeZip({
+      'xl/workbook.xml': '<sheets>' + (reverse ? sheets.reverse() : sheets).join('') + '</sheets>',
+      'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Target="/xl/worksheets/sheet42.xml" Id="r5"/><Relationship Id="r1" Target="worksheets/sheet8.xml"/></Relationships>',
+      'xl/worksheets/sheet8.xml': '<v>保持不变</v>',
+      'xl/worksheets/sheet42.xml': '<v>' + value + '</v>',
+    }));
+    return readOutline(file);
+  };
+  const original = readBook('原始数据');
+  const reordered = readBook('原始数据', true);
+  const updated = readBook('新值保密', true);
+  assert.equal(describeChange(original, reordered, '2026-12-10', '2026-12-11'), '');
+  const hint = describeChange(original, updated, '2026-12-10', '2026-12-11');
+  assert.match(hint, /2026-12-10.*工作表有变化.*交付进度/);
+  assert.doesNotMatch(hint, /汇总/);
+  assert.doesNotMatch(JSON.stringify(updated), /新值保密|保持不变/);
 });

@@ -7,6 +7,7 @@
  */
 import os from 'node:os';
 import { hhmm } from '../time.js';
+import { pickForWriting } from '../collect/signals.js';
 import { redactPII, redactHome, scanSecrets } from './redact.js';
 import { chat, explainBadOutput, looksLikeBudgetProblem, retryBudget } from './provider.js';
 import { metaOf } from '../journal.js';
@@ -60,7 +61,7 @@ export function estimateTokens(text) {
 export function disclosure(cfg = {}) {
   const includes = ['你自己写的手记与各段的补充说明', '你的提问原文', '提交信息', '被改文件的文件名', 'clone 的仓库名与远程地址', 'AI 工具执行的命令与搜索的一句话描述'];
   if (cfg.sessions?.replies !== false) includes.splice(1, 0, 'AI 工具每轮最终回复的前 300 字');
-  if (cfg.fileScan?.outline !== false) includes.push('文档大纲（标题层级、工作表名、幻灯片标题）');
+  if (cfg.fileScan?.outline !== false) includes.push('文档大纲及变化（标题、工作表名、幻灯片标题、表头）');
   if (cfg.browser?.enabled === true) includes.push('浏览过的网页标题、域名、搜索词与停留时长');
   if (cfg.shell?.enabled === true) includes.push('你在终端敲的命令（不含输出，带凭据的已剔除）');
   if (cfg.ai?.vision === true) includes.push('你在手记和补充说明里传的图片（原图）');
@@ -77,7 +78,7 @@ const RULES = `你是用户本人的工作日记代笔。用户把今天的工�
 
 证据的优先级（高的在前）：
 1. 「手记」和每个模块的「补充说明」是用户亲手写的，最可信：直接采信，可以统领全篇；它们提到的事即使别的证据里没有也要写；它们解释了证据的含义时以它们为准（例如浏览记录里在某个站待了很久，补充说明说是在看某个教程，就写在看教程）。用户配的「图片」同理：能看到图就按图里的内容写，看不到就只按名字一句带过。
-2. 「提问」是用户对 AI 编码工具说的话；紧跟其后缩进的「助手回复」是 AI 工具这一轮做完后的交代，说明结果和进展，要写成「我让 AI 做了 X，它改了 Y / 得出 Z」，不要写成用户自己动手做的。「提交」「改动文件」「执行命令」是落到代码和文件上的动作；文件后面括号里的大纲说明那份文档讲什么。「终端命令」是用户自己在终端敲的。
+2. 「提问」是用户对 AI 编码工具说的话；紧跟其后缩进的「助手回复」是 AI 工具这一轮做完后的交代，说明结果和进展，要写成「我让 AI 做了 X，它改了 Y / 得出 Z」，不要写成用户自己动手做的。「提交」「改动文件」「执行命令」是落到代码和文件上的动作；文件后面括号里的大纲说明那份文档讲什么。大纲对比仅说明两次采集看到的差异，不能推断作者、具体改动时间或业务结果；工作表变化可能只是格式调整。「终端命令」是用户自己在终端敲的。
 3. 「浏览」「搜索」只用来解释背景与卡点，不逐页罗列；停留时长长的页面才值得提。「新增项目」「clone 仓库」一句带过。
 
 取舍：证据多的时候只写有价值的。没信息量的（顺手开的页面、零星改动、重复的提问、失败后重来的中间步骤）合成一句带过或干脆不写 —— 被列出来不等于值得写。日记要一眼能读，不要堆细节。
@@ -121,17 +122,18 @@ const CAPS = { note: 5, image: 10, prompt: 50, reply: 30, commit: 30, clone: 5, 
 
 /** 证据条目 → 一行文字（已脱敏之前的原文，脱敏由调用方做）。 */
 function itemText(it) {
+  if (it.kind === 'commit' && it.scope) return it.label + '（' + it.scope + '）';
   if (it.kind === 'web') {
     const times = it.repeats > 1 ? `，${it.repeats} 次` : '';
     const stay = it.secs >= 60 ? `，停留约 ${Math.round(it.secs / 60)} 分钟` : '';
     return it.term ? `搜索「${it.term}」${times}` : `${it.label}（${it.host}${times}${stay}）`;
   }
-  if (it.kind === 'file' && it.created) return `${it.label}（新出现）`;
   if (it.kind === 'note') return String(it.label ?? '').trim().slice(0, 4000);
   if ((it.kind === 'file' || it.kind === 'action-file' || it.kind === 'worktree') && it.outline?.length) {
     const kind = OUTLINE_KIND_LABEL[it.outlineKind] ?? '大纲';
-    return `${it.label}（${kind}：${it.outline.slice(0, 5).join(' ／ ')}）`;
+    return `${it.label}（${it.created ? '新出现；' : ''}${it.change ? it.change + '；' : ''}${kind}：${it.outline.slice(0, 5).join(' ／ ')}）`;
   }
+  if (it.kind === 'file' && it.created) return `${it.label}（新出现）`;
   return String(it.label ?? '');
 }
 
@@ -177,15 +179,23 @@ export function buildPrompt({ localDate, modules, hints = {}, style = '', templa
     // 浏览段：搜索排前面，再按停留时长、访问次数，这样截断掉的是最不重要的
     const items = m.category === '网页' ? [...(m.items ?? [])].sort((a, b) => (b.term ? 1 : 0) - (a.term ? 1 : 0) || (b.secs ?? 0) - (a.secs ?? 0) || (b.repeats ?? 1) - (a.repeats ?? 1)) : (m.items ?? []);
     if (m.burst) lines.push('（这一批文件是同时出现的：像下载 / 解压 / 复制来的一个项目，一句带过即可）');
+    const omit = new Set();
+    // 保持时间顺序和引用关系，仅在超出原有上限时替换取样策略。
+    for (const kind of ['prompt', 'reply', 'action-command', 'file', 'worktree', 'commit']) {
+      const group = items.filter((it) => it.kind === kind);
+      if (group.length <= CAPS[kind]) continue;
+      const kept = new Set(pickForWriting(group, CAPS[kind]));
+      for (const it of group) if (!kept.has(it)) omit.add(it);
+    }
     const used = {};
     const skipped = {};
     for (const it of items) {
       const cap = CAPS[it.kind] ?? 30;
-      used[it.kind] = (used[it.kind] ?? 0) + 1;
-      if (used[it.kind] > cap) {
+      if (omit.has(it) || (used[it.kind] ?? 0) >= cap) {
         skipped[it.kind] = (skipped[it.kind] ?? 0) + 1;
         continue;
       }
+      used[it.kind] = (used[it.kind] ?? 0) + 1;
       let label = redactHome(itemText(it), home);
       label = redactPII(label).text;
       for (const h of scanSecrets(label)) secretHits.push({ ...h, module: m.title });

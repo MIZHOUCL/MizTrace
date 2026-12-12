@@ -22,9 +22,10 @@ db.prepare('INSERT INTO projects (id, name, root_path, created_at) VALUES (?, ?,
 for (const event of [
   { type: 'session', ref: 'smoke-session#1', hour: 9, minute: 0, excerpt: '检查搜索命中定位' },
   { type: 'commit', ref: 'smoke-commit', hour: 9, minute: 40, excerpt: '验证活动分布统计' },
+  { type: 'session-reply', ref: 'smoke-session#2', prompt: 'smoke-session#1', hour: 10, minute: 5, excerpt: '已修复同一行多个关键词的定位偏差。' },
 ]) {
   const occurredAt = new Date(Date.parse(today + 'T00:00:00.000Z') + event.hour * 3600000 + event.minute * 60000).toISOString();
-  upsertEvidence(db, { source_type: event.type, source_ref: event.ref, project_id: 'miztrace', occurred_at: occurredAt, local_date: today, level: 'L1', excerpt: event.excerpt });
+  upsertEvidence(db, { source_type: event.type, source_ref: event.ref, prompt_ref: event.prompt, project_id: 'miztrace', occurred_at: occurredAt, local_date: today, level: 'L1', excerpt: event.excerpt });
 }
 db.prepare('INSERT INTO projects (id, name, root_path, created_at) VALUES (?, ?, ?, ?)').run('mes', 'MES 看板', projectRoot, new Date().toISOString());
 for (let i = 1; i <= 6; i++) {
@@ -129,11 +130,30 @@ try {
   await page.waitForFunction(() => document.querySelector('.notes textarea')?.value === '');
   await page.locator('.write-by-hand button').click();
   await materials.getByText(/现场协调会议/).waitFor();
-  assert.equal(await checks.count(), 3);
+  assert.equal(await checks.count(), 4);
+  assert.match(await materials.locator('.material-question').innerText(), /检查搜索命中定位/);
   fs.writeFileSync(path.join(projectRoot, '补采验收.md'), '# 校对交付清单');
   await materials.getByRole('button', { name: '重新采集当天' }).click();
   await materials.getByText(/补采验收/).waitFor();
   assert.equal(await materials.locator('b').filter({ hasText:'新增' }).count(), 1);
+  fs.writeFileSync(path.join(projectRoot, '补采验收.md'), '# 校对交付清单\n## 异常订单复核\n不要把这一段放进摘录');
+  fs.writeFileSync(path.join(projectRoot, '索引配置.json'), '{}');
+  await materials.getByRole('button', { name: '重新采集当天' }).click();
+  await materials.getByText(/相比当日首次采集.*异常订单复核/).waitFor();
+  assert.equal(await materials.locator('b').filter({ hasText:'已更新' }).count(), 1);
+  assert.equal(await materials.getByText(/不要把这一段/).count(), 0);
+  assert.equal(await materials.getByText(/索引配置/).count(), 0);
+  assert.equal(await materials.getByRole('button', { name: /^精选/ }).getAttribute('aria-pressed'), 'true');
+  await materials.screenshot({ path: path.join(data, 'material-highlights.png') });
+  await materials.getByRole('searchbox').fill('索引配置');
+  await materials.getByText(/索引配置/).waitFor();
+  await materials.getByRole('button', { name: /^全部 / }).click();
+  assert.equal(await checks.count(), 6);
+  await materials.getByRole('button', { name: /^精选/ }).click();
+  assert.equal(await checks.count(), 5);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await materials.evaluate((e) => e.scrollWidth <= e.clientWidth));
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await activity.click();
   await page.locator('.activity-filters select').nth(1).selectOption('');
   await page.locator('.activity-catchup button').first().click();

@@ -151,3 +151,14 @@ test('会话有几十条提问时逐条展开，超出上限的折叠成一行',
   db.close();
 });
 
+test('提交只补充代表性产物名，过滤敏感文件、目录和构建噪声', () => {
+  const [row] = evidenceFromGit({ commits: [{ hash: 'xyz', message: 'update', committedAt: '2026-12-10T01:00:00Z',
+    files: ['secret-folder/credentials.json', 'dist/cache.js', 'package-lock.json', 'internal/export-order.js', 'test/order.test.js'] }], dirty: [] }, 'p', 4);
+  assert.match(row.excerpt, /update.*export-order.js、order.test.js/);
+  assert.doesNotMatch(row.excerpt, /credentials|cache|internal|package-lock|secret-folder/);
+  const db = openDb(':memory:');
+  upsertEvidence(db, { ...row, excerpt: 'update' });
+  upsertEvidence(db, row, '2026-12-11T08:00:00Z');
+  assert.deepEqual(db.prepare('SELECT excerpt FROM evidence').all().map((r) => r.excerpt), [row.excerpt]);
+  db.close();
+});

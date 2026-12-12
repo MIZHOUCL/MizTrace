@@ -8,6 +8,7 @@
  *   fact    = { text, source_ids: string[], confidence, depth }
  */
 import { hhmm } from './time.js';
+import { pickForWriting } from './collect/signals.js';
 import { defuseMarkdown, footnoteLabel } from './render.js';
 import { OUTLINE_KIND_LABEL } from './collect/outline.js';
 
@@ -67,6 +68,7 @@ const cut = (s, n) => {
 
 /** 文件条目带大纲时：`周报.docx（标题：本周进展 ／ 风险）` */
 function fileLabel(f) {
+  if (f.change) return `${f.label}（${f.change}）`;
   if (!f.outline?.length) return f.label;
   const kind = OUTLINE_KIND_LABEL[f.outlineKind] ?? '大纲';
   return `${f.label}（${kind}：${f.outline.slice(0, 4).join(' ／ ')}${f.outline.length > 4 ? ' …' : ''}）`;
@@ -102,8 +104,9 @@ export function journalFromModules(modules, opts = {}) {
     for (const n of items.filter((i) => i.kind === 'note')) facts.push(fact(n.label, [n.sourceId]));
     for (const im of items.filter((i) => i.kind === 'image')) facts.push(fact(`图片：${im.label}`, [im.sourceId]));
     for (const c of clones) facts.push(fact(c.label, [c.sourceId]));
-    for (const c of commits) facts.push(fact(`提交「${c.label}」`, [c.sourceId]));
-    for (const p of prompts.slice(0, maxPrompts)) {
+    for (const c of commits) facts.push(fact(`提交「${c.label}」${c.scope ? '，' + c.scope : ''}`, [c.sourceId]));
+    const chosenPrompts = pickForWriting(prompts, maxPrompts);
+    for (const p of chosenPrompts) {
       const rep = p.repeats > 1 ? `（重复 ${p.repeats} 次）` : '';
       facts.push(fact(`提问：${p.label}${rep}`, [p.sourceId, ...(p.altSourceIds ?? []).slice(0, 4)]));
       const r = replyOf.get(p.sourceId);
@@ -111,7 +114,7 @@ export function journalFromModules(modules, opts = {}) {
       if (r) facts.push(fact(`回复：${cut(r.label, 160)}`, [r.sourceId], 'confirmed', 1));
     }
     if (prompts.length > maxPrompts) {
-      const rest = prompts.slice(maxPrompts);
+      const rest = prompts.filter((p) => !chosenPrompts.includes(p));
       facts.push(fact(`另有 ${rest.length} 条提问`, rest.slice(0, 6).map((p) => p.sourceId)));
     }
     if (m.burst) {
@@ -124,16 +127,17 @@ export function journalFromModules(modules, opts = {}) {
       facts.push(fact(`改动文件：${shown}${more}${fresh ? `（其中 ${fresh} 个是新出现的）` : ''}`, files.slice(0, 6).map((f) => f.sourceId)));
       // 有大纲的文档逐个再写一行：文件名只说明碰了哪个文件，大纲才说明文档讲什么
       const seen = new Set();
-      for (const f of files.filter((x) => x.outline?.length)) {
+      for (const f of files.filter((x) => x.outline?.length).sort((a, b) => Number(!!b.change) - Number(!!a.change))) {
         if (seen.has(f.label) || seen.size >= 5) continue;
         seen.add(f.label);
         facts.push(fact(fileLabel(f), [f.sourceId], 'confirmed', 1));
       }
     }
     if (commands.length) {
-      const shown = commands.slice(0, maxCommands).map((c) => `\`${c.label}\``).join('、');
+      const chosen = pickForWriting(commands, maxCommands);
+      const shown = chosen.map((c) => `\`${c.label}\``).join('、');
       const more = commands.length > maxCommands ? ` 等 ${commands.length} 条` : '';
-      facts.push(fact(`执行命令：${shown}${more}`, commands.slice(0, 6).map((c) => c.sourceId)));
+      facts.push(fact(`执行命令：${shown}${more}`, chosen.map((c) => c.sourceId)));
     }
     if (shells.length) {
       const shown = shells.slice(0, maxCommands).map((c) => `\`${c.label}\``).join('、');

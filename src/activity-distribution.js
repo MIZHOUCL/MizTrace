@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { matchesExcludeProjects } from './day.js';
 import { getDayState } from './db.js';
 import { evidenceFromNotes } from './facts.js';
+import { isAcknowledgement } from './collect/signals.js';
 
 /**
  * 活动分布：对已经落库的证据事件做可复现的本地统计。
@@ -100,7 +101,7 @@ function* activityRows(db, { from, to }) {
   // no live native iterator between yields, no year-sized array or result cap.
   const dates = db.prepare('SELECT DISTINCT local_date FROM evidence WHERE local_date BETWEEN ? AND ? ORDER BY local_date').all(from, to);
   const byDate = db.prepare(`SELECT e.local_date, e.project_id, e.source_type, e.source_ref,
-      e.occurred_at, e.path_alias, substr(e.excerpt, 1, 250) AS excerpt,
+      e.occurred_at, e.path_alias, e.level, e.prompt_ref, substr(e.excerpt, 1, 250) AS excerpt,
       p.name AS project_name, p.root_path
     FROM evidence e LEFT JOIN projects p ON p.id = e.project_id
     WHERE e.local_date = ? AND e.source_type NOT IN ('note','image')`);
@@ -110,6 +111,51 @@ function* activityRows(db, { from, to }) {
     const images = notes.images.filter((im) => im.entryId || im.forKey);
     yield* evidenceFromNotes({ ...notes, images }, date);
   }
+}
+
+// 只影响时间线预览和素材推荐，全部活动及统计照常保留。
+function focusOf(row) {
+  const text = String(row.excerpt || '').trim();
+  switch (row.source_type) {
+    case 'note': return 'note';
+    case 'commit': case 'svn-commit': return 'commit';
+    case 'file': case 'worktree': case 'svn-worktree':
+      if (row.level !== 'L1') return '';
+      return /^(?:[^｜]*｜)?相比(?:当日首次采集| \d{4}-\d{2}-\d{2} 的记录)，/.test(text) ? 'change' : 'outline';
+    case 'session': return text && !isAcknowledgement(text) ? 'request' : '';
+    case 'session-reply': return text.length >= 8 && !isAcknowledgement(text) ? 'reply' : '';
+    case 'web': return /^搜索「|｜停留约 \d+ 分钟/.test(text) ? 'reading' : '';
+    default: return '';
+  }
+}
+
+const priority = { note: 6, change: 5, commit: 4, request: 3, reply: 2, outline: 2, reading: 1 };
+function chooseHighlights(events) {
+  // 同段保留任务起点和最后的反馈，避免长对话、成批文档挤掉其他时间段。
+  const groups = new Map();
+  for (const event of events) {
+    if (!event.focus) continue;
+    if (!groups.has(event.focus)) groups.set(event.focus, []);
+    groups.get(event.focus).push(event);
+  }
+  const seen = new Set();
+  let best = null;
+  for (const [kind, group] of groups) {
+    const limit = { request: 2, reply: 2, outline: 3, reading: 2 }[kind] ?? Infinity;
+    let kept = 0;
+    const ordered = kind === 'request' ? [group[0], ...group.slice(1).reverse()] : group.reverse();
+    for (const event of ordered) {
+      const key = kind + ':' + event.excerpt;
+      if (kept >= limit || (Number.isFinite(limit) && seen.has(key))) {
+        delete event.focus;
+        continue;
+      }
+      if (!best || priority[kind] > priority[best.focus]) best = event;
+      seen.add(key);
+      kept++;
+    }
+  }
+  return best?.excerpt || events.find((e) => e.excerpt)?.excerpt || '';
 }
 
 function makeBlocks(events, gapMinutes) {
@@ -137,7 +183,7 @@ function makeBlocks(events, gapMinutes) {
         eventCount: current.length,
         hours: [...new Set(current.map((e) => e.hour))],
         sourceTypes: [...new Set(current.map((e) => e.sourceType))],
-        preview: current.find((e) => e.excerpt)?.excerpt || '',
+        preview: chooseHighlights(current),
         events: current,
       });
       current = [];
@@ -175,8 +221,11 @@ export function activityDistribution(db, opts = {}) {
     sourceCounts.set(sourceType, (sourceCounts.get(sourceType) || 0) + 1);
     if ((opts.project && opts.project !== projectId) || (opts.source && opts.source !== sourceType)) continue;
     if (['session', 'session-reply', 'session-action'].includes(sourceType)) sessions.add(row.source_ref.split('#', 1)[0]);
-    events.push({ date: row.local_date, projectId, projectName, sourceType, occurredAt: row.occurred_at,
-      hour: Number(hourOf.format(ts)), excerpt: eventText(row), ...(details ? { id: eventId(row) } : {}) });
+    const focus = focusOf(row);
+    const promptId = details && sourceType === 'session-reply' && row.prompt_ref
+      ? eventId({ source_type: 'session', source_ref: row.prompt_ref, local_date: row.local_date }) : null;
+    events.push({ date: row.local_date, projectId, projectName, sourceType, ...(focus ? { focus } : {}), occurredAt: row.occurred_at,
+      hour: Number(hourOf.format(ts)), excerpt: eventText(row), ...(details ? { id: eventId(row) } : {}), ...(promptId ? { promptId } : {}) });
   }
   const gapMinutes = parseGap(opts.gapMinutes);
   const blocks = makeBlocks(events, gapMinutes);

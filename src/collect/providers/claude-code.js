@@ -9,6 +9,7 @@
  * 助手最后一段 text 就是它对这轮工作的交代。只记这一段、截前 300 字，中间的思考与工具输出一概不读。
  */
 import fs from 'node:fs';
+import { keepPrompt } from '../signals.js';
 import path from 'node:path';
 import { inRange, localDateOf } from '../../time.js';
 
@@ -222,12 +223,8 @@ export function collect(dirs, range, cutoffHour, opts = {}) {
         if (text) {
           // 新一轮开始：上一轮的最终回复此刻定稿
           if (wantReplies) flushReply(s, cutoffHour);
-          if (s.prompts.length < MAX_PROMPTS_PER_SESSION) {
-            s.prompts.push({ index: s.msgIndex, text, ts: rec.timestamp, localDate: localDateOf(rec.timestamp, cutoffHour) });
-            s.lastPromptIndex = s.msgIndex;
-          } else {
-            s.lastPromptIndex = null; // 提问已经截断，后面的回复也不要
-          }
+          keepPrompt(s, { index: s.msgIndex, text, ts: rec.timestamp, localDate: localDateOf(rec.timestamp, cutoffHour) }, MAX_PROMPTS_PER_SESSION);
+          s.lastPromptIndex = s.msgIndex;
         }
       } else {
         for (const a of extractActions(rec.message)) {

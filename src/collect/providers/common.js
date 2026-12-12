@@ -3,6 +3,7 @@
  * 每个适配器只负责「从自己的格式里认出提问、回复、动作」，其余（上限、去重、排序、过滤空会话）都在这里。
  */
 import fs from 'node:fs';
+import { keepPrompt } from '../signals.js';
 import path from 'node:path';
 import { inRange, localDateOf } from '../../time.js';
 import { cleanPrompt, cleanReply } from './claude-code.js';
@@ -27,11 +28,7 @@ export function pushPrompt(s, text, ts, range, cutoffHour, opts = {}) {
   if (!t || !ts || !inRange(ts, range.startUtc, range.endUtc)) return false;
   if (opts.replies !== false) flushReply(s, cutoffHour);
   const index = touch(s, ts);
-  if (s.prompts.length >= MAX_PROMPTS_PER_SESSION) {
-    s._lastPrompt = null;
-    return false;
-  }
-  s.prompts.push({ index, text: t, ts, localDate: localDateOf(ts, cutoffHour) });
+  keepPrompt(s, { index, text: t, ts, localDate: localDateOf(ts, cutoffHour) }, MAX_PROMPTS_PER_SESSION);
   s._lastPrompt = index;
   return true;
 }

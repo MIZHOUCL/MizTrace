@@ -744,3 +744,12 @@ button.activity-table-row:hover, .activity-page [aria-pressed="true"]:not(.heat-
 .collect-options input { accent-color:#436143; }
 .collect-options small { margin-left:auto; color:#687365; font-size:11px; }
 .collect-days .fine { line-height:1.5; margin:8px 0 0; }
+
+.material-switch { display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin-top:10px; }
+.material-switch button { font:inherit; cursor:pointer; color:var(--ink-2); border:1px solid transparent; background:transparent; padding:4px 10px; border-radius:7px; }
+.material-switch button:hover { background:#e8efe0; }
+.material-switch button[aria-pressed="true"] { color:#2e5037; background:#e0ead6; border-color:#cdddc5; font-weight:600; }
+.material-switch small { padding-left:4px; }
+.ev .lb .doc-change { margin-top:4px; color:#326143; font-weight:600; }
+
+.materials-list .material-question { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:2px; }

@@ -158,8 +158,28 @@ function docxOutline(zip) {
 function xlsxOutline(zip) {
   const wb = zip.read('xl/workbook.xml')?.toString('utf8');
   if (!wb) return null;
-  const names = [...wb.matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => decodeXml(m[1]));
-  return names.length ? finish('sheets', names) : null;
+  const sheets = [...wb.matchAll(/<sheet\b[^>]*>/g)].map(([tag]) => ({
+    name: decodeXml(tag.match(/\bname="([^"]*)"/)?.[1] ?? ''),
+    rid: tag.match(/\br:id="([^"]+)"/)?.[1],
+  }));
+  const outline = finish('sheets', sheets.map((sheet) => sheet.name));
+  if (!outline) return null;
+  // sheetId、显示顺序和实际的 sheetN.xml 可能不同。关系表不完整时只记表名。
+  const links = new Map();
+  const rels = zip.read('xl/_rels/workbook.xml.rels')?.toString('utf8') ?? '';
+  for (const [tag] of rels.matchAll(/<Relationship\b[^>]*>/g)) {
+    if (/\bTargetMode="External"/i.test(tag)) continue;
+    const rid = tag.match(/\bId="([^"]+)"/)?.[1];
+    const target = tag.match(/\bTarget="(?:\/xl\/)?(worksheets\/[^"/]+\.xml)"/)?.[1];
+    if (rid && target) links.set(rid, 'xl/' + target);
+  }
+  const stamps = new Map();
+  for (const { name, rid } of sheets) {
+    const stamp = zip.stamp(links.get(rid));
+    if (stamp) stamps.set(tidy(name), stamp);
+  }
+  if (stamps.size) outline.stamps = outline.items.map((name) => stamps.get(name) ?? null);
+  return outline;
 }
 
 function pptxOutline(zip) {

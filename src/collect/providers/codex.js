@@ -15,9 +15,11 @@
  * 助手消息带 phase：commentary 是过程说明，final_answer 是这一轮的最终回复（ADR-022 记的就是它）。
  */
 import fs from 'node:fs';
+import { keepPrompt } from '../signals.js';
 import path from 'node:path';
 import { inRange, localDateOf } from '../../time.js';
 import { cleanReply, MAX_REPLY_CHARS } from './claude-code.js';
+import { isTextBlock } from './common.js';
 
 export const id = 'codex';
 export const MAX_PROMPTS_PER_SESSION = 50;
@@ -33,6 +35,7 @@ export function detect(dirs) {
  * 这些不是用户真正打的字，必须剔除，否则会话标题会变成 <environment_context>。
  */
 const NOISE_PREFIX = [
+  'Another language model started to solve this problem and produced a summary',
   '<environment_context>',
   '<user_instructions>',
   '<system_context>',
@@ -87,7 +90,7 @@ export function extractPrompt(payload) {
   const c = payload.content;
   if (typeof c === 'string') return cleanPrompt(c);
   if (!Array.isArray(c)) return null;
-  const texts = c.filter((b) => b && typeof b.text === 'string' && String(b.type || '').endsWith('text')).map((b) => b.text);
+  const texts = c.filter(isTextBlock).map((b) => b.text);
   return texts.length ? cleanPrompt(texts.join('\n')) : null;
 }
 
@@ -97,7 +100,7 @@ export function extractReply(payload) {
   const c = payload.content;
   if (typeof c === 'string') return cleanReply(c);
   if (!Array.isArray(c)) return null;
-  const texts = c.filter((b) => b && typeof b.text === 'string' && String(b.type || '').endsWith('text')).map((b) => b.text);
+  const texts = c.filter(isTextBlock).map((b) => b.text);
   return texts.length ? cleanReply(texts.join('\n')) : null;
 }
 
@@ -363,7 +366,8 @@ export function ingest(session, rec, range, cutoffHour, opts = {}) {
 
   if (payload.type === 'message') {
     if (payload.role === 'assistant') {
-      if (!wantReplies) return;
+      // 有 phase 的记录只认明确的最终回复。半途关闭会话时，commentary 仍然只是过程。
+      if (!wantReplies || (payload.phase && payload.phase !== 'final_answer')) return;
       const text = extractReply(payload);
       if (!text) return;
       const isFinal = payload.phase === 'final_answer';
@@ -374,14 +378,8 @@ export function ingest(session, rec, range, cutoffHour, opts = {}) {
     const text = extractPrompt(payload);
     if (!text) return;
     if (wantReplies) flushReply(session, cutoffHour);
-    if (session.prompts.length < MAX_PROMPTS_PER_SESSION) {
-      session.prompts.push({ index: session.msgIndex, text, ts: rec.timestamp, localDate: localDateOf(rec.timestamp, cutoffHour) });
-      session.lastPromptIndex = session.msgIndex;
-      // 不给 Codex 会话伪造标题：它没有 ai-title 之类的正式标题字段，
-      // 拿用户随便一句话当标题会让日志出现「那几行呢？」这种毫无信息量的条目。
-    } else {
-      session.lastPromptIndex = null;
-    }
+    keepPrompt(session, { index: session.msgIndex, text, ts: rec.timestamp, localDate: localDateOf(rec.timestamp, cutoffHour) }, MAX_PROMPTS_PER_SESSION);
+    session.lastPromptIndex = session.msgIndex;
   } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call' || payload.type === 'web_search_call' || payload.type === 'local_shell_call') {
     for (const a of extractActions(payload)) {
       if (session.actions.length >= MAX_ACTIONS_PER_SESSION) break;

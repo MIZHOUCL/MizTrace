@@ -13,6 +13,7 @@ import { collectWorkingCopy, findWorkingCopies, svnAvailable } from './collect/s
 import { collectSessions } from './collect/sessions.js';
 import { scanFiles, projectDirOf, projectRootOf } from './collect/files.js';
 import { readOutline, supportsOutline } from './collect/outline.js';
+import { observeDocuments } from './collect/document-changes.js';
 import { collectBrowser } from './collect/browser.js';
 import { collectShell, shellLogPath } from './collect/shell.js';
 import { buildProjects, attributeSession, projectIdOf, makeResolver } from './attribute.js';
@@ -53,6 +54,8 @@ function attachOutlines(hits, pathOf, budget) {
   const stats = { read: 0, found: 0 };
   for (const h of hits) {
     if (stats.read >= budget) break;
+    // 补采旧日期时，之后才修改的文档只能证明当时已经出现，不能拿现在的大纲当成当时的内容。
+    if (h.newerThanDay) continue;
     const p = pathOf(h);
     if (!p || !supportsOutline(p)) continue;
     stats.read += 1;
@@ -451,6 +454,7 @@ export function applySelection(modules, overrides, excludeProjects, projects) {
 export function buildDay(cfg, range, flags, db, opts = {}) {
   const ctx = opts.ctx ?? collectAll(cfg, range, flags);
   persistProjects(db, ctx, ctx.nowIso);
+  observeDocuments(db, ctx, cfg.cutoffHour);
   const { nowIso, sessions, fileScan, projects, gitByProject, sessionsByProject, filesByProject, shellByProject, projectIdForFile, projectIdForShell, web, shell } = ctx;
 
   const evidenceIndex = new Map();
@@ -458,7 +462,7 @@ export function buildDay(cfg, range, flags, db, opts = {}) {
     for (const r of results) {
       persistCommits(db, r, pid);
       for (const row of evidenceFromGit(r, pid, cfg.cutoffHour, nowIso)) {
-        upsertEvidence(db, row);
+        upsertEvidence(db, row, nowIso);
         evidenceIndex.set(sourceId(row.source_type, row.source_ref), row);
       }
     }
@@ -471,7 +475,8 @@ export function buildDay(cfg, range, flags, db, opts = {}) {
     }
   }
   for (const row of evidenceFromFiles(fileScan.hits, projectIdForFile, cfg.cutoffHour)) {
-    upsertEvidence(db, row);
+    // 创建时间只能证明文件曾经存在，不能覆盖当时直接采到的修改时间和大纲。
+    upsertEvidence(db, row, row.historicalFallback ? null : nowIso);
     evidenceIndex.set(sourceId(row.source_type, row.source_ref), row);
   }
   for (const row of evidenceFromWeb(web.pages, cfg.cutoffHour)) {

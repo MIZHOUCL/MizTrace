@@ -8,7 +8,7 @@ import path from 'node:path';
 import { dbPath, ensureDataDir } from './config.js';
 import { snapshotJournal } from './journal-history.js';
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 const MIGRATIONS = [
   {
@@ -151,6 +151,17 @@ const MIGRATIONS = [
     version: 8,
     sql: 'SELECT 1;',
   },
+  {
+    version: 9,
+    // 文档每天只有一条活动；采集到不同的结构时另存快照，用于与上次记录比较。
+    sql: `CREATE TABLE document_observations (
+      id INTEGER PRIMARY KEY, file_key TEXT NOT NULL, local_date TEXT NOT NULL,
+      observed_at TEXT NOT NULL, outline_json TEXT NOT NULL
+    );
+    CREATE INDEX idx_document_history ON document_observations(file_key, local_date, id);
+    ALTER TABLE evidence ADD COLUMN observed_at TEXT;
+    ALTER TABLE evidence ADD COLUMN prompt_ref TEXT;`,
+  },
 ];
 
 /**
@@ -256,15 +267,34 @@ export function currentVersion(db) {
  * 幂等写入证据。同 (source_type, source_ref, local_date) 重复插入不会产生新行。
  * @returns {{id:string, inserted:boolean}}
  */
-export function upsertEvidence(db, ev) {
+export function upsertEvidence(db, ev, observedAt = null) {
   const id = ev.id || `${ev.source_type}:${ev.source_ref}:${ev.local_date}`;
   const info = db
     .prepare(
-      `INSERT INTO evidence (id, source_type, source_ref, project_id, path, path_alias, occurred_at, local_date, level, excerpt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO evidence (id, source_type, source_ref, project_id, path, path_alias, occurred_at, local_date, level, excerpt, observed_at, prompt_ref)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (source_type, source_ref, local_date) DO NOTHING`,
     )
-    .run(id, ev.source_type, ev.source_ref, ev.project_id ?? null, ev.path ?? null, ev.path_alias ?? null, ev.occurred_at, ev.local_date, ev.level ?? 'L0', ev.excerpt ?? null);
+    .run(id, ev.source_type, ev.source_ref, ev.project_id ?? null, ev.path ?? null, ev.path_alias ?? null, ev.occurred_at, ev.local_date, ev.level ?? 'L0', ev.excerpt ?? null, observedAt, ev.prompt_ref ?? null);
+  // 旧版的提交摘录只有标题。仅在标题、项目与时间都吻合时补足文件范围。
+  if (!info.changes && observedAt && ev.originalMessage != null) {
+    db.prepare(`UPDATE evidence SET excerpt=?, observed_at=? WHERE source_type=? AND source_ref=? AND local_date=?
+      AND occurred_at=? AND project_id=? AND observed_at IS NULL AND excerpt=?`)
+      .run(ev.excerpt, observedAt, ev.source_type, ev.source_ref, ev.local_date, ev.occurred_at, ev.project_id ?? null, ev.originalMessage);
+  }
+  if (!info.changes && ev.prompt_ref) {
+    db.prepare(`UPDATE evidence SET prompt_ref=? WHERE source_type='session-reply' AND source_ref=?
+      AND local_date=? AND prompt_ref IS NULL AND excerpt=? AND occurred_at=? AND project_id=?`)
+      .run(ev.prompt_ref, ev.source_ref, ev.local_date, ev.excerpt, ev.occurred_at, ev.project_id ?? null);
+  }
+  // 同日再采集时，活动列表应显示文件的最新状态；旧缓存的预览不能反向覆盖它。
+  if (!info.changes && observedAt && ['file', 'worktree', 'svn-worktree'].includes(ev.source_type)) {
+    const values = [ev.project_id ?? null, ev.occurred_at, ev.level ?? 'L0', ev.excerpt ?? null];
+    db.prepare(`UPDATE evidence SET project_id=?, occurred_at=?, level=?, excerpt=?, observed_at=?
+      WHERE source_type=? AND source_ref=? AND local_date=? AND (observed_at IS NULL OR observed_at < ?)
+      AND (project_id IS NOT ? OR occurred_at IS NOT ? OR level IS NOT ? OR excerpt IS NOT ?)`)
+      .run(...values, observedAt, ev.source_type, ev.source_ref, ev.local_date, observedAt, ...values);
+  }
   return { id, inserted: info.changes > 0 };
 }
 

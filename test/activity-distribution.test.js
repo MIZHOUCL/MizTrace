@@ -87,3 +87,34 @@ test('删除手记后不使用残留摘录；超过 5000 条不会丢掉后面�
   assert.equal(result.totals.activeDays, 2);
   db.close();
 });
+
+test('活动精选：保留具体请求和最近反馈，不让命令和简单应答占据预览，也不影响统计', () => {
+  const db = openDb(':memory:');
+  const date = '2026-12-10';
+  const samples = [['session-action', 'command: ls'], ['session', '继续！'], ['session', '核对订单的交付日期'],
+    ['session-reply', '排查发现日期筛选范围不一致'], ['session-reply', '已经调整订单筛选范围'], ['session-reply', '验证后仍有两笔数据需要核对']];
+  for (const [i, [type, text]] of samples.entries()) {
+    upsertEvidence(db, { source_type: type, source_ref: 's#' + i, local_date: date, project_id: 'p',
+      occurred_at: date + 'T08:0' + i + ':00Z', excerpt: text });
+  }
+  const day = activityDistribution(db, { from: date, to: date });
+  const block = day.blocks[0];
+  assert.equal(block.preview, '核对订单的交付日期');
+  assert.equal(day.totals.eventCount, samples.length);
+  assert.deepEqual(block.events.filter((e) => e.focus).map((e) => e.excerpt), [samples[2][1], samples[4][1], samples[5][1]]);
+  db.close();
+});
+
+test('跨活动段的回复按明确消息编号关联，不按相邻时间或其它项目猜测', () => {
+  const db = openDb(':memory:');
+  const date = '2026-12-10';
+  add(db, { date, project: 'p', at: date + 'T01:00:00Z', ref: 'demo#1', excerpt: '订单排序要求' });
+  add(db, { date, project: 'p', at: date + 'T05:00:00Z', ref: 'other#1', excerpt: '另一个问题' });
+  upsertEvidence(db, { source_type: 'session-reply', source_ref: 'demo#5', prompt_ref: 'demo#1', local_date: date,
+    project_id: 'p', occurred_at: date + 'T05:01:00Z', excerpt: '已按创建时间排序' });
+  const day = activityDistribution(db, { from: date, to: date });
+  const rows = day.blocks.flatMap((b) => b.events);
+  assert.equal(rows.find((e) => e.sourceType === 'session-reply').promptId, rows.find((e) => e.excerpt === '订单排序要求').id);
+  assert.ok(!JSON.stringify(day).includes('demo#1'));
+  db.close();
+});

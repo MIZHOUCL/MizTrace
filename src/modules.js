@@ -17,7 +17,8 @@
  *   web                                     —— 浏览过的页面（自成「网页浏览」项目，按更短的间隔切段）
  */
 import path from 'node:path';
-import { sourceId } from './facts.js';
+import { sourceId, commitScope } from './facts.js';
+import { isAcknowledgement } from './collect/signals.js';
 import { extensionOf } from './collect/files.js';
 import { PROVIDER_NAMES } from './collect/sessions.js';
 
@@ -89,11 +90,11 @@ export function timelineOf(project, input) {
     for (const c of r.commits) {
       // kind 仍是 'commit'（模块、日记、模型提示词都按这个 kind 走），
       // 只有证据 id 的类型区分 vcs，脚注才能写对「提交」还是「SVN r814」
-      items.push({ ts: c.committedAt, kind: 'commit', label: c.message, sourceId: sourceId(c.sourceType ?? (isSvn ? 'svn-commit' : 'commit'), c.hash), files: c.files.length, revision: c.revision });
+      items.push({ ts: c.committedAt, kind: 'commit', label: c.message, scope: commitScope(c), sourceId: sourceId(c.sourceType ?? (isSvn ? 'svn-commit' : 'commit'), c.hash), files: c.files.length, revision: c.revision });
     }
     for (const d of r.dirty) {
       // 有真实 mtime 就用它，拿不到（文件已删）才退回「现在」
-      items.push({ ts: d.mtime ?? input.nowIso, kind: 'worktree', label: d.path, sourceId: sourceId(d.sourceType ?? (isSvn ? 'svn-worktree' : 'worktree'), `${project.id}:${d.path}`), outline: d.outline?.items, outlineKind: d.outline?.kind });
+      items.push({ ts: d.mtime ?? input.nowIso, kind: 'worktree', label: d.path, sourceId: sourceId(d.sourceType ?? (isSvn ? 'svn-worktree' : 'worktree'), `${project.id}:${d.path}`), outline: d.outline?.items, outlineKind: d.outline?.kind, change: d.change });
     }
   }
   for (const s of input.sessionsByProject.get(project.id) ?? []) {
@@ -121,7 +122,7 @@ export function timelineOf(project, input) {
     }
   }
   for (const h of input.filesByProject.get(project.id) ?? []) {
-    items.push({ ts: h.mtime, kind: 'file', label: h.path, sourceId: sourceId('file', h.path), outline: h.outline?.items, outlineKind: h.outline?.kind, created: h.created === true });
+    items.push({ ts: h.mtime, kind: 'file', label: h.path, sourceId: sourceId('file', h.path), outline: h.outline?.items, outlineKind: h.outline?.kind, change: h.change, created: h.created === true });
   }
   for (const c of input.shellByProject?.get(project.id) ?? []) {
     items.push({ ts: c.ts, kind: 'shell', label: c.cmd, sourceId: sourceId('shell', c.id), cwd: c.cwd });
@@ -195,13 +196,15 @@ function titleOf(items, stats) {
   const commit = items.find((i) => i.kind === 'commit');
   if (commit) {
     const more = stats.commits > 1 ? `（等 ${stats.commits} 个提交）` : '';
-    return `${toTitle(commit.label)}${more}`;
+    const vague = /^(?:fix|update|wip|changes?|修复|修改|更新|提交|优化)[.。!！\s]*$/i.test(commit.label);
+    const title = vague && commit.scope ? commit.label + ' · ' + commit.scope : commit.label;
+    return `${toTitle(title)}${more}`;
   }
   const clone = items.find((i) => i.kind === 'clone');
   if (clone) return toTitle(clone.label, 64);
   const withTitle = items.find((i) => i.kind === 'prompt' && i.sessionTitle);
   if (withTitle) return toTitle(withTitle.sessionTitle);
-  const prompt = items.find((i) => i.kind === 'prompt');
+  const prompt = items.find((i) => i.kind === 'prompt' && !isAcknowledgement(i.label)) ?? items.find((i) => i.kind === 'prompt');
   if (prompt) return toTitle(prompt.label);
   const fileItems = items.filter((i) => FILE_KINDS.has(i.kind));
   if (fileItems.length) return fileSummary(fileItems, stats);
@@ -227,6 +230,11 @@ function shellSummary(shells, stats) {
 /** 纯文件改动的标题：按最常见的目录和扩展名概述，比「改动 N 个文件（./）」有信息量。 */
 function fileSummary(fileItems, stats) {
   // 有大纲的文档，标题直接用文档的第一条标题 —— 「改动 1 个文件：周报.docx」远不如「本周进展与风险」
+  const changed = fileItems.find((i) => i.change);
+  if (changed) {
+    const focus = changed.change.split('：').slice(1).join('：').split('；')[0];
+    return toTitle(path.basename(changed.label) + ' · ' + focus, 42);
+  }
   const withOutline = fileItems.filter((i) => i.outline?.length);
   if (fileItems.length <= 3 && withOutline.length) {
     const name = path.basename(withOutline[0].label).replace(/\.[^.]+$/, '');
@@ -255,10 +263,10 @@ function fileSummary(fileItems, stats) {
  * 文件数用平方根而不是线性 —— 一个目录里 60 个文件被碰过，说明的事情
  * 并不比 6 个多十倍（多半是某个程序在写状态）。实测那份 175 条的输出里，
  * QQ 的 62 个 .db-shm 如果按线性计权会直接压过当天真正的周报工作。
- * 回复不计分：它是提问的影子，不是新的工作。
+ * 回复不重复计分；命令次数也封顶，几十次查文件不应比明确的提交更重要。
  */
 export function scoreOf(stats, durationMin) {
-  const base = stats.commits * 6 + (stats.clones ?? 0) * 4 + stats.prompts * 3 + (stats.commands + (stats.searches ?? 0)) * 1.5 + (stats.shell ?? 0) * 1 + 3 * Math.sqrt(stats.files) + 2 * Math.sqrt(stats.pages ?? 0);
+  const base = stats.commits * 6 + (stats.clones ?? 0) * 4 + stats.prompts * 3 + Math.min(4, Math.sqrt(stats.commands + (stats.searches ?? 0)) * 1.5) + Math.min(4, Math.sqrt(stats.shell ?? 0)) + 3 * Math.sqrt(stats.files) + 2 * Math.sqrt(stats.pages ?? 0);
   const durationBoost = Math.min(1 + durationMin / 120, 2); // 持续越久权重越高，最多翻倍
   return Math.round(base * durationBoost * 10) / 10;
 }
@@ -357,6 +365,8 @@ function publicItems(items) {
       path: isFile ? i.label : undefined,
       outline: isFile && i.outline?.length ? i.outline : undefined,
       outlineKind: isFile && i.outline?.length ? i.outlineKind : undefined,
+      change: isFile && i.change ? i.change : undefined,
+      scope: i.kind === 'commit' ? i.scope : undefined,
       promptSourceId: i.kind === 'reply' ? i.promptSourceId : undefined,
       provider: i.provider ?? undefined,
       created: isFile && i.created ? true : undefined,

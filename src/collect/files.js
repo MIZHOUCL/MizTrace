@@ -197,7 +197,7 @@ export function scanFiles(roots, range, opts = {}) {
         stats.skippedNoise += 1;
         continue;
       }
-      hits.push({ path: full, mtime: new Date(m).toISOString(), size: st.size, ...(created ? { created: true } : {}) });
+      hits.push({ path: full, mtime: new Date(m).toISOString(), size: st.size, ...(created ? { created: true } : {}), ...(st.mtimeMs >= end ? { newerThanDay: true } : {}) });
       if (hits.length >= maxFiles) stats.truncated = true;
     }
   };

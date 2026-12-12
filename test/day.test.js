@@ -7,6 +7,9 @@ import { writeOut, buildDay, collectAll, routeGitResult } from '../src/day.js';
 import { openDb, setOverrides } from '../src/db.js';
 import { DEFAULTS } from '../src/config.js';
 import { dayRange, todayLocalDate } from '../src/time.js';
+import { activityDistribution } from '../src/activity-distribution.js';
+import { buildPrompt } from '../src/ai/write.js';
+import { journalFromModules } from '../src/journal.js';
 
 test('buildDay 可以复用上一次的采集结果：模块一样、勾选与手记照常生效、不再重新扫', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'miztrace-day-'));
@@ -121,4 +124,46 @@ test('routeGitResult 把单一子项目改动归到子项目，跨子项目提�
   assert.deepEqual(byProject.get('backend').dirty, [{ path: 'backend/wip.js' }]);
   assert.deepEqual(byProject.get('mono').commits, [crossCommit]);
   assert.equal(byProject.get('mono').dirty.length, 0);
+});
+
+test('文档重采只算一条，日记与素材看到相同变化；刷新保持基准、旧预览不覆盖新版本', () => {
+  const db = openDb(':memory:');
+  const rootPath = path.resolve('test-fixture', 'docs');
+  const date = '2026-12-10';
+  const cfg = { cutoffHour: 0, excludeProjects: [] };
+  const context = (day, hour, items) => {
+    const ts = day + 'T0' + hour + ':00:00.000Z';
+    const hit = { path: path.join(rootPath, '上线方案.md'), mtime: ts, size: 200, outline: { kind: 'headings', items } };
+    return { nowIso: ts, fileScan: { hits: [hit] }, outlineOn: true, projects: [{ id: 'p', name: '交付', rootPath }],
+      sessions: [], sessionsByProject: new Map(), gitByProject: new Map(), filesByProject: new Map([['p', [hit]]]),
+      shellByProject: new Map(), projectIdForFile: () => 'p', projectIdForShell: () => 'p', web: { pages: [], visits: [] }, shell: { commands: [] } };
+  };
+  const scan = (ctx) => buildDay(cfg, dayRange(ctx.nowIso.slice(0, 10), 0), { json: true }, db, { ctx });
+  const first = context(date, 1, ['交付计划']);
+  assert.ok(!scan(first).modules[0].items[0].change);
+  const day = scan(context(date, 5, ['交付计划', '回滚步骤']));
+  const hint = day.modules[0].items[0].change;
+  assert.match(hint, /当日首次采集.*回滚步骤/);
+  assert.ok(buildPrompt(day).user.includes(hint));
+  assert.ok(journalFromModules(day.modules).sections[0].facts.some((f) => f.text.includes(hint)));
+  const refresh = context(date, 5, ['交付计划', '回滚步骤']);
+  refresh.nowIso = date + 'T06:00:00.000Z'; // 一小时后重新扫描，文件修改时间没有变
+  assert.equal(scan(refresh).modules[0].items[0].change, hint);
+  scan(first);
+  const events = activityDistribution(db, { from: date, to: date }).blocks[0].events;
+  assert.equal(events.length, 1);
+  assert.equal(events[0].focus, 'change');
+  assert.ok(events[0].excerpt.includes(hint));
+  assert.equal(events[0].occurredAt, date + 'T05:00:00.000Z');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM document_observations').get().n, 2);
+  const next = scan(context('2026-12-11', 2, ['交付计划', '回滚步骤', '上线复核']));
+  assert.match(next.modules[0].items[0].change, /2026-12-10.*上线复核/);
+  assert.doesNotMatch(next.modules[0].items[0].change, /回滚步骤/);
+  const backfill = context(date, 1, []);
+  backfill.nowIso = '2026-12-11T06:00:00.000Z';
+  Object.assign(backfill.fileScan.hits[0], { created: true, newerThanDay: true, outline: null });
+  scan(backfill);
+  const history = activityDistribution(db, { from: date, to: date }).blocks[0].events;
+  assert.deepEqual(history, events, '不能用补采的创建时间覆盖原始记录');
+  db.close();
 });

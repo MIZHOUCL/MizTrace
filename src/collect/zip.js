@@ -11,7 +11,7 @@ const SIG_LOCAL = 0x04034b50;
 
 /**
  * @param {Buffer} buf 整个 zip 文件
- * @returns {{names:string[], read:(name:string)=>Buffer|null}}
+ * @returns {{names:string[], read:(name:string)=>Buffer|null, stamp:(name:string)=>string|null}}
  */
 export function openZip(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 22) throw new Error('不是 zip 文件');
@@ -31,6 +31,7 @@ export function openZip(buf) {
   for (let i = 0; i < count; i += 1) {
     if (p + 46 > buf.length || buf.readUInt32LE(p) !== SIG_CENTRAL) break;
     const method = buf.readUInt16LE(p + 10);
+    const crc = buf.readUInt32LE(p + 16);
     const compSize = buf.readUInt32LE(p + 20);
     const rawSize = buf.readUInt32LE(p + 24);
     const nameLen = buf.readUInt16LE(p + 28);
@@ -38,7 +39,7 @@ export function openZip(buf) {
     const commentLen = buf.readUInt16LE(p + 32);
     const localOffset = buf.readUInt32LE(p + 42);
     const name = buf.toString('utf8', p + 46, p + 46 + nameLen);
-    entries.set(name, { method, compSize, rawSize, localOffset });
+    entries.set(name, { method, crc, compSize, rawSize, localOffset });
     p += 46 + nameLen + extraLen + commentLen;
   }
   const read = (name) => {
@@ -54,5 +55,10 @@ export function openZip(buf) {
     if (e.method === 8) return zlib.inflateRawSync(data);
     return null;
   };
-  return { names: [...entries.keys()], read };
+  // 只看 ZIP 目录已有的元信息，不解压工作表，也不访问单元格或共享字符串。
+  const stamp = (name) => {
+    const entry = entries.get(name);
+    return entry ? entry.crc.toString(16) + ':' + entry.rawSize : null;
+  };
+  return { names: [...entries.keys()], read, stamp };
 }

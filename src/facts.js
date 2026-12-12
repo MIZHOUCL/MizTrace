@@ -10,6 +10,7 @@ import path from 'node:path';
 import { localDateOf } from './time.js';
 import { evidenceExists } from './db.js';
 import { outlineText } from './collect/outline.js';
+import { isSensitiveName, isWorkLike } from './collect/files.js';
 
 /** source_id 形如 "commit:<hash>" / "session:<sid>#<idx>"，只按第一个冒号切分。 */
 export function parseSourceId(sourceId) {
@@ -34,6 +35,24 @@ export const MAX_PROMPTS_SHOWN = 12;
 /** 单个项目最多逐个列出多少个改动文件，其余折叠成一行。 */
 export const MAX_FILES_SHOWN = 15;
 
+// 只从已有的提交元数据挑文件名。不要把目录、凭据文件、生成物或锁文件补进日记。
+export function commitScope(commit) {
+  const names = new Set();
+  for (const file of commit.files ?? []) {
+    if (typeof file !== 'string' || /(?:^|[\\/])(?:\.|dist[\\/]|build[\\/]|vendor[\\/]|node_modules[\\/])|=>/.test(file)) continue;
+    const name = baseName(file);
+    if (!isWorkLike(name) || isSensitiveName(name) || /^(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(name)) continue;
+    names.add(shortLabel(name, 64));
+    if (names.size === 3) break;
+  }
+  if (!names.size) return '';
+  return '涉及 ' + [...names].join('、') + (commit.files.length > names.size ? ' 等 ' + commit.files.length + ' 个文件' : '');
+}
+
+function documentText(hit) {
+  return hit.change || outlineText(hit.outline);
+}
+
 /** git / SVN 采集结果 → 证据行。两者形状一致，各自的证据类型由采集阶段写在条目上。 */
 export function evidenceFromGit(repoResult, projectId, cutoffHour, nowIso) {
   const rows = [];
@@ -53,6 +72,7 @@ export function evidenceFromGit(repoResult, projectId, cutoffHour, nowIso) {
     });
   }
   for (const c of repoResult.commits) {
+    const scope = commitScope(c);
     rows.push({
       source_type: c.sourceType ?? commitType,
       source_ref: c.hash,
@@ -60,7 +80,8 @@ export function evidenceFromGit(repoResult, projectId, cutoffHour, nowIso) {
       occurred_at: c.committedAt,
       local_date: localDateOf(c.committedAt, cutoffHour),
       level: 'L0',
-      excerpt: c.message,
+      excerpt: [c.message, scope].filter(Boolean).join(' · '),
+      ...(scope ? { originalMessage: c.message } : {}),
     });
   }
   for (const d of repoResult.dirty) {
@@ -74,7 +95,7 @@ export function evidenceFromGit(repoResult, projectId, cutoffHour, nowIso) {
       local_date: localDateOf(d.mtime ?? nowIso, cutoffHour),
       level: d.outline ? 'L1' : 'L0',
       // 状态码后面跟大纲：footnoteLabel 按「｜」拆开
-      excerpt: d.outline ? `${d.status}｜${outlineText(d.outline)}` : d.status,
+      excerpt: d.outline ? `${d.status}｜${documentText(d)}` : d.status,
     });
   }
   return rows;
@@ -91,7 +112,8 @@ export function evidenceFromFiles(hits, projectIdFor, cutoffHour) {
     occurred_at: h.mtime,
     local_date: localDateOf(h.mtime, cutoffHour),
     level: h.outline ? 'L1' : 'L0',
-    excerpt: h.outline ? outlineText(h.outline) : `${h.size} bytes${h.created ? '｜新出现' : ''}`,
+    excerpt: h.newerThanDay ? '当日已出现（之后有修改）' : h.outline ? documentText(h) + (h.created ? '｜新出现' : '') : `${h.size} bytes${h.created ? '｜新出现' : ''}`,
+    ...(h.newerThanDay ? { historicalFallback: true } : {}),
   }));
 }
 
@@ -170,6 +192,7 @@ export function evidenceFromSession(session, projectId, cutoffHour) {
     rows.push({
       source_type: 'session-reply',
       source_ref: `${session.sessionId}#${r.index}`,
+      prompt_ref: r.promptIndex == null ? null : `${session.sessionId}#${r.promptIndex}`,
       project_id: projectId,
       occurred_at: r.ts,
       local_date: r.localDate ?? localDateOf(r.ts, cutoffHour),
