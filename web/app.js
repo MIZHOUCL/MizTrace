@@ -15,15 +15,16 @@ import { NotesBox } from './components/notes.js';
 import { JournalLibrary } from './components/journals.js';
 import { AppUpdates } from './components/app-updates.js';
 import { Reports } from './components/reports.js';
+import { ActivityDistribution } from './components/activity.js';
 
 const { createApp, ref, computed, reactive, watch, onMounted, nextTick } = window.Vue;
 
 createApp({
-  components: { DayBoard, Drawer, SetupPanel, PreviewModal, SettingsModal, ListView, NotesBox, JournalLibrary, AppUpdates, Reports },
+  components: { DayBoard, Drawer, SetupPanel, PreviewModal, SettingsModal, ListView, NotesBox, JournalLibrary, AppUpdates, Reports, ActivityDistribution },
   setup() {
     const state = reactive({ today: '', tz: '', utcOffset: '', config: null, rootsConfigured: false, setupDone: false, platform: '', home: '', dataDir: '', configPath: '', disclosure: null });
     const date = ref('');
-    const page = ref(['journals', 'reports'].includes(localStorage.getItem('mt_page')) ? localStorage.getItem('mt_page') : 'today');
+    const page = ref(['journals', 'reports', 'activity'].includes(localStorage.getItem('mt_page')) ? localStorage.getItem('mt_page') : 'today');
     const sidebarCollapsed = ref(localStorage.getItem('mt_sidebar_collapsed') === '1');
     function toggleSidebar() {
       sidebarCollapsed.value = !sidebarCollapsed.value;
@@ -41,6 +42,15 @@ createApp({
       await switchPage('journals');
       await nextTick();
       await library.value?.openSaved(report);
+    }
+    async function openActivityDate(localDate, scope) {
+      await switchPage('journals');
+      await nextTick();
+      await library.value?.openDate(localDate, scope);
+    }
+    function openTimeline(localDate) {
+      date.value = localDate;
+      switchPage('today');
     }
     const loading = ref(false);
     const error = ref('');
@@ -278,10 +288,12 @@ createApp({
     }
 
     /** 保存一条手记：它随即成为时间板上的一个泡泡（loadDay 会把模块重建一遍）。 */
-    async function saveNote(text) {
+    async function saveNote(entry, onSaved) {
       notesSaving.value = true;
       try {
-        const r = await api('POST', '/api/day/note', { date: date.value, text });
+        const r = await api('POST', '/api/day/note', entry);
+        onSaved();
+        if (date.value !== entry.date) return;
         notes.value = r.notes;
         await loadDay(); // 手记是一个模块，板子上要立刻出现
       } catch (e) {
@@ -317,15 +329,16 @@ createApp({
     }
     /** key 给了就是某个泡泡的配图（挂在那个模块上），不给就是手记的图。 */
     async function uploadImages(files, key) {
+      const uploadDate = date.value;
       notesSaving.value = true;
       hintSaving.value = Boolean(key);
       try {
         for (const f of files) {
           const data = await readAsDataUrl(f);
-          const r = await api('POST', '/api/day/image', { date: date.value, name: f.name, mime: f.type, data, key: key || undefined });
-          notes.value = r.notes;
+          const r = await api('POST', '/api/day/image', { date: uploadDate, name: f.name, mime: f.type, data, key: key || undefined });
+          if (date.value === uploadDate) notes.value = r.notes;
         }
-        await loadDay();
+        if (date.value === uploadDate) await loadDay();
       } catch (e) {
         error.value = e.message;
       } finally {
@@ -447,7 +460,7 @@ createApp({
     });
 
     return {
-      page, library, L, switchPage, editReport, sidebarCollapsed, toggleSidebar,
+      page, library, L, switchPage, editReport, openActivityDate, openTimeline, sidebarCollapsed, toggleSidebar,
       state, date, loading, error, modules, notes, notesSaving, meta, view, drawer, popping, risen, toast, draft, aiDraft, rulesDraft, writing, rulesBusy, previewing, preview, showSettings, sources, sourcesLoading, sourcesError, loadSources, testResult, testing, saving, hintSaving, setupNeeded,
       selectedCount, headline, subline, legend, dateLabel, aiReady,
       renderMd, catVar, CAT_WORD, num, t, lang, LANGS, langMenu, pickLang,
@@ -471,6 +484,7 @@ createApp({
       <button :class="{active:page==='today'}" :aria-label="L('今日记录', 'Today')" :title="L('今日记录', 'Today')" :aria-current="page==='today' ? 'page' : undefined" @click="switchPage('today')"><span aria-hidden="true">◷</span><div><strong>{{ L('今日记录', 'Today') }}</strong><small>{{ L('整理一天的工作痕迹', 'Your daily work traces') }}</small></div></button>
       <button :class="{active:page==='journals'}" :aria-label="L('日记库', 'Journal library')" :title="L('日记库', 'Journal library')" :aria-current="page==='journals' ? 'page' : undefined" @click="switchPage('journals')"><span aria-hidden="true">▤</span><div><strong>{{ L('日记库', 'Journal library') }}</strong><small>{{ L('回看、编辑与沉淀', 'Read, edit and reflect') }}</small></div></button>
       <button :class="{active:page==='reports'}" :aria-label="L('周报 / 月报', 'Reports')" :title="L('周报 / 月报', 'Reports')" :aria-current="page==='reports' ? 'page' : undefined" @click="switchPage('reports')"><span aria-hidden="true">▥</span><div><strong>{{ L('周报 / 月报', 'Reports') }}</strong><small>{{ L('整理成果与下一步', 'Outcomes and next steps') }}</small></div></button>
+      <button :class="{active:page==='activity'}" :aria-label="L('活动分布', 'Activity distribution')" :title="L('活动分布', 'Activity distribution')" :aria-current="page==='activity' ? 'page' : undefined" @click="switchPage('activity')"><span aria-hidden="true">▦</span><div><strong>{{ L('活动分布', 'Activity distribution') }}</strong><small>{{ L('按时间、项目与来源查看', 'Explore dates, projects and sources') }}</small></div></button>
     </nav>
     <div class="sidebar-bottom"><span class="local-dot"></span>{{ L('记录保存在本机', 'Records stored locally') }}</div>
   </aside>
@@ -478,6 +492,7 @@ createApp({
   <header class="topbar">
     <span class="section-name" v-if="page==='journals'">{{ L('记录 / 日记库', 'Records / Library') }}</span>
     <span class="section-name" v-if="page==='reports'">{{ L('回顾 / 周报与月报', 'Review / Reports') }}</span>
+    <span class="section-name" v-if="page==='activity'">{{ L('分析 / 活动分布', 'Analysis / Activity distribution') }}</span>
     <template v-if="page==='today'">
     <nav class="datenav" :aria-label="t('pickDate')">
       <button class="btn quiet" @click="shiftDate(-1)" :title="t('prevDay')" :aria-label="t('prevDay')">‹</button>
@@ -512,8 +527,9 @@ createApp({
 
   <p v-if="error" class="banner" role="alert">{{ error }} <button class="btn small quiet" @click="error=''">{{ t('close') }}</button></p>
 
-  <journal-library v-if="state.config" v-show="page==='journals'" ref="library" :active="page==='journals'" :today="state.today"></journal-library>
+  <journal-library v-if="state.config" :config="state.config" v-show="page==='journals'" ref="library" :active="page==='journals'" :today="state.today"></journal-library>
   <reports v-if="state.config" v-show="page==='reports'" :active="page==='reports'" :today="state.today" @edit="editReport" @settings="openSettings"></reports>
+  <activity-distribution v-if="state.config" :config="state.config" v-show="page==='activity'" :active="page==='activity'" :today="state.today" @open-date="openActivityDate" @timeline="openTimeline"></activity-distribution>
   <div v-show="page==='today'">
   <main v-if="setupNeeded">
     <setup-panel v-if="sources?.candidates" :sources="sources" :home="state.home" :platform="state.platform" @done="finishSetup" @skip="skipSetup" @lang="pickLang"></setup-panel>
@@ -524,7 +540,8 @@ createApp({
     <section class="hero">
       <h1>{{ headline }}</h1>
       <p class="sub" v-if="subline">{{ subline }}</p>
-      <notes-box :notes="notes" :date="date" :saving="notesSaving" :vision="state.config && state.config.ai && state.config.ai.vision === true" @save="saveNote" @upload="uploadImages" @remove="removeImage"></notes-box>
+      <notes-box :notes="notes" :date="date" :cutoff="state.config?.cutoffHour" :saving="notesSaving" :loading="loading" :vision="state.config && state.config.ai && state.config.ai.vision === true" @save="saveNote" @upload="uploadImages" @remove="removeImage"></notes-box>
+      <p class="write-by-hand"><button class="btn small" @click="openActivityDate(date)" :disabled="loading">{{ L('挑选素材写日记', 'Write from day material') }}</button> <small>{{ L('从当天记录中挑几条，自己接着写。', 'Pick a few records and write in your own words.') }}</small></p>
       <p class="legend" v-if="legend.length"><span v-for="c in legend" :key="c" class="chip" :class="'c-' + catVar(c)"><i></i>{{ CAT_WORD[c] }}</span><span class="how">{{ t('legendHow') }}</span></p>
     </section>
 

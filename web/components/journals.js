@@ -2,18 +2,23 @@ import { api } from '../lib/api.js';
 import { renderMd } from '../lib/md.js';
 import { lang } from '../lib/i18n.js';
 import { formatSelection } from '../lib/editor.js';
+import { highlightText } from '../lib/highlight.js';
+import { JournalMaterials } from './journal-materials.js';
 import { JournalDirectories } from './journal-directories.js';
 
-const { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } = window.Vue;
+const { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, h } = window.Vue;
+const Highlight = ({ value, query, target }) => h('span', highlightText(value, query, target).map((part) =>
+  part.match ? h('mark', { class: { 'hit-target': part.target } }, part.text) : part.text));
 export const JournalLibrary = {
-  components: { JournalDirectories },
-  props: { active: Boolean, today: String },
+  components: { JournalDirectories, Highlight, JournalMaterials },
+  props: { active: Boolean, today: String, config: Object },
   emits: ['saved'],
   setup(props, { expose, emit }) {
     const L = (zh, en) => lang.value === 'en' ? en : zh;
     const documents = ref([]), warnings = ref([]), search = ref(''), filter = ref('all');
     const searchResults = ref([]), searchWarnings = ref([]), searchTotal = ref(0), searchTruncated = ref(false);
-    const searchBusy = ref(false), searchError = ref('');
+    const materials = ref(false), materialScope = ref(null), materialVersion = ref(0);
+    const activeHit = ref(null), searchBusy = ref(false), searchError = ref('');
     const selected = ref(null), text = ref(''), savedText = ref(''), editor = ref(null);
     const loading = ref(false), opening = ref(false), saving = ref(false), error = ref(''), message = ref('');
     const mode = ref('split'), newDate = ref(props.today), showCreate = ref(false), history = ref(null);
@@ -54,11 +59,14 @@ export const JournalLibrary = {
         if (seq !== listRequest) return;
         documents.value = result.documents; warnings.value = result.warnings;
         directories.value = result.directories;
+        if (search.value.trim()) searchAll();
+        return true;
       } catch (e) { if (seq === listRequest) error.value = e.message; }
       finally { if (seq === listRequest) loading.value = false; }
     }
     function searchAll() {
       clearTimeout(searchTimer);
+      activeHit.value = null;
       const query = search.value.trim(), seq = ++searchRequest;
       searchError.value = ''; searchWarnings.value = [];
       if (!query) {
@@ -66,8 +74,8 @@ export const JournalLibrary = {
         return;
       }
       searchResults.value = []; searchTotal.value = 0; searchTruncated.value = false;
+      searchBusy.value = true;
       searchTimer = setTimeout(async () => {
-        searchBusy.value = true;
         try {
           const params = new URLSearchParams({ q: query, kind: filter.value });
           const result = await api('GET', '/api/journals/search?' + params.toString());
@@ -83,7 +91,9 @@ export const JournalLibrary = {
       return !dirty.value || confirm(L('当前编辑尚未保存。放弃这些修改并继续？', 'Discard the unsaved changes and continue?'));
     }
     function install(doc) {
-      selected.value = doc; text.value = doc.markdown; savedText.value = doc.markdown;
+      materials.value = false; materialScope.value = null;
+      activeHit.value = null;
+      selected.value = doc; text.value = doc.markdown.replace(/\r\n?/g, '\n'); savedText.value = text.value;
       previewText.value = doc.markdown; undo.length = 0; redo.length = 0;
       history.value = null; conflict.value = false; error.value = ''; message.value = '';
     }
@@ -97,19 +107,70 @@ export const JournalLibrary = {
         if (seq === request) { install(doc); opened = true; }
       } catch (e) { if (seq === request) error.value = e.message; }
       finally { if (seq === request) opening.value = false; }
-      if (opened && hit) {
+      if (opened && hit && searchResults.value.includes(hit)) {
+        const doc = selected.value;
+        if (hit.revision && hit.revision !== doc.revision) {
+          message.value = L('原文已变化，已重新搜索，请重新选择。', 'Text changed. Results refreshed; select a match again.');
+          searchAll();
+          return true;
+        }
+        activeHit.value = hit;
+        if (hit.start == null) return true;
         mode.value = 'source';
         await nextTick();
-        editor.value?.focus();
-        editor.value?.setSelectionRange(Math.min(hit.start, text.value.length), Math.min(hit.end, text.value.length));
+        const el = editor.value;
+        if (!el || seq !== request) return false;
+        // The textarea normalizes CRLF; file offsets refer to the unmodified source.
+        const start = doc.markdown.slice(0, hit.start).replace(/\r\n?/g, '\n').length;
+        el.focus();
+        el.setSelectionRange(start, start + hit.end - hit.start);
+        // Measure wrapping using an offscreen copy without changing the editor's undo state.
+        const mirror = el.cloneNode(false);
+        mirror.style.cssText = 'position:fixed;left:-100000px;top:0;height:0;min-height:0;width:' + el.offsetWidth + 'px;overflow-y:scroll';
+        mirror.value = el.value.slice(0, start);
+        el.after(mirror);
+        el.scrollTop = Math.max(0, mirror.scrollHeight - el.clientHeight / 2);
+        mirror.remove();
+        el.scrollIntoView({ block: 'nearest' });
       }
       return opened;
     }
-    async function openSearchResult(hit) { await openDocument(hit.documentId, hit.start == null ? null : hit); }
+    async function openSearchResult(hit) { await openDocument(hit.documentId, hit); }
     async function openSaved(saved) {
       await refresh();
       const entry = documents.value.find((d) => saved.path && d.path === saved.path && d.kind === 'file');
       await openDocument(entry?.id || saved.id);
+    }
+    async function openDate(date, scope) {
+      if (opening.value || saving.value) return;
+      if (selected.value?.date !== date || selected.value.kind === 'report') {
+        if (!await refresh()) return;
+        const dated = documents.value.filter((d) => d.date === date && d.kind !== 'report');
+        const candidates = dated.some((d) => d.hasBody) ? dated.filter((d) => d.hasBody) : dated;
+        const entry = candidates.find((d) => d.kind === 'journal') || candidates.find((d) => d.kind === 'file') || candidates[0];
+        if (entry) { if (!await openDocument(entry.id)) return; }
+        else { newDate.value = date; if (!await create()) return; }
+      }
+      activeHit.value = null;
+      materialVersion.value++;
+      materialScope.value = scope || null;
+      materials.value = true;
+      mode.value = 'source';
+      await nextTick();
+      if (editor.value) editor.value.setSelectionRange(text.value.length, text.value.length);
+      editor.value?.closest('.journal-workspace')?.scrollIntoView({ block: 'start' });
+    }
+    async function insertMaterial(lines) {
+      if (opening.value || saving.value || !selected.value || !lines) return;
+      const at = editor.value?.selectionEnd ?? text.value.length;
+      const before = text.value.slice(0, at), after = text.value.slice(at);
+      const addition = (before && !before.endsWith('\n') ? '\n' : '') + lines + (after.startsWith('\n') ? '' : '\n');
+      remember(); lastInput = 0;
+      text.value = before + addition + after;
+      if (mode.value === 'preview') mode.value = 'source';
+      await nextTick();
+      const end = at + addition.length;
+      editor.value?.focus(); editor.value?.setSelectionRange(end, end);
     }
     async function create() {
       if (opening.value || !canReplace()) return;
@@ -122,6 +183,7 @@ export const JournalLibrary = {
         if (result.existing) message.value = L('已打开当天已有记录。', 'Opened the existing entry for this date.');
         await refresh();
         await nextTick(); editor.value?.focus();
+        return true;
       } catch (e) { if (seq === request) error.value = e.message; }
       finally { if (seq === request) opening.value = false; }
     }
@@ -203,17 +265,18 @@ export const JournalLibrary = {
       if (e.target.closest('sup.fn a')) e.currentTarget.querySelector('.fns')?.setAttribute('open', '');
     }
     watch(text, (v) => { clearTimeout(previewTimer); previewTimer = setTimeout(() => { previewText.value = v; }, 180); });
+    watch(() => props.config, () => { materials.value = false; });
     watch(() => props.active, (v) => { if (v) refresh(); });
     watch(() => props.today, (v) => { if (!newDate.value) newDate.value = v; });
     watch([search, filter], searchAll);
     onMounted(() => { if (props.active) refresh(); document.addEventListener('keydown', keys); window.addEventListener('beforeunload', beforeUnload); window.addEventListener('miztrace-before-update', beforeUnload); });
     onBeforeUnmount(() => { clearTimeout(previewTimer); clearTimeout(searchTimer); request++; listRequest++; searchRequest++; document.removeEventListener('keydown', keys); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('miztrace-before-update', beforeUnload); });
-    expose({ openSaved, openDocument, refresh });
+    expose({ openSaved, openDocument, openDate, refresh });
     const searchFieldName = (field) => ({ content: L('正文', 'Content'), title: L('标题', 'Title'), date: L('日期', 'Date'), path: L('路径', 'Path') })[field];
     return { L, documents, warnings, search, filter, filtered, searchResults, searchWarnings, searchTotal, searchTruncated, searchBusy, searchError, searchFieldName, selected, text, editor, loading, opening, saving, error, message,
       directories, managing, listCollapsed, toggleList, directoriesChanged, canChangeDirectories: () => !dirty.value && !saving.value && !opening.value,
       mode, newDate, showCreate, history, conflict, historyBusy, dirty, html, charCount, kindName, timeLabel,
-      refresh, openDocument, openSearchResult, create, save, download, input, format, undoEdit, showHistory, restore, onPreviewClick };
+      refresh, openDocument, openSearchResult, activeHit, materials, materialScope, materialVersion, insertMaterial, create, save, download, input, format, undoEdit, showHistory, restore, onPreviewClick };
   },
   template: `
   <section class="journal-library" :aria-label="L('日记库', 'Journal library')">
@@ -235,10 +298,10 @@ export const JournalLibrary = {
           <p class="fine list-empty" v-if="searchBusy">{{ L('正在搜索全部记录…', 'Searching all entries…') }}</p>
           <p class="fine list-empty" v-else-if="searchError" role="alert">{{ searchError }}</p>
           <p class="fine list-empty" v-else-if="!searchResults.length">{{ L('没有找到匹配内容。', 'No matching entries.') }}</p>
-          <button v-for="hit in searchResults" :key="hit.documentId + ':' + hit.field + ':' + hit.start" class="journal-entry search-result" :class="{selected: selected?.id === hit.documentId}" :aria-current="selected?.id === hit.documentId ? 'true' : undefined" :disabled="saving || opening" @click="openSearchResult(hit)">
-            <span class="entry-date">{{ hit.date || L('未标注日期', 'Undated') }}<i v-if="selected?.id === hit.documentId && dirty" :title="L('未保存', 'Unsaved')"></i></span>
-            <strong>{{ hit.title }}</strong><span class="entry-source">{{ kindName(hit.kind) }} · {{ searchFieldName(hit.field) }}<template v-if="hit.line"> · {{ L('第', 'Line ') }}{{ hit.line }}{{ L('行', '') }}</template></span>
-            <small class="search-excerpt">{{ hit.excerpt }}</small>
+          <button v-for="hit in searchResults" :key="hit.documentId + ':' + hit.field + ':' + hit.start" class="journal-entry search-result" :class="{selected: activeHit === hit}" :aria-current="activeHit === hit ? 'true' : undefined" :disabled="saving || opening" @click="openSearchResult(hit)">
+            <span class="entry-date"><highlight :value="hit.date || L('未标注日期', 'Undated')" :query="search"></highlight><i v-if="selected?.id === hit.documentId && dirty" :title="L('未保存', 'Unsaved')"></i></span>
+            <strong><highlight :value="hit.title" :query="search"></highlight></strong><span class="entry-source">{{ kindName(hit.kind) }} · {{ searchFieldName(hit.field) }}<template v-if="hit.line"> · {{ L('第', 'Line ') }}{{ hit.line }}{{ L('行', '') }}</template></span>
+            <small class="search-excerpt"><highlight :value="hit.excerpt" :query="search" :target="hit.excerptMatchStart"></highlight></small>
           </button>
           <p class="fine list-empty" v-if="!searchBusy && searchTotal">{{ searchTotal }} {{ L('处命中', 'matches') }}<span v-if="searchTruncated"> · {{ L('仅显示前 1000 处', 'showing the first 1,000') }}</span></p>
           <p v-for="warning in searchWarnings" :key="warning" class="library-notice">{{ warning }}</p>
@@ -260,7 +323,8 @@ export const JournalLibrary = {
         <div v-if="!selected" class="journal-welcome"><span class="archive-icon" aria-hidden="true">▤</span><h2>{{ L('留住记录，也留出修改的余地', 'A place for your daily story') }}</h2><p>{{ L('从左侧打开一篇日记，或开始今天的记录。', 'Open an entry on the left, or start writing today.') }}</p><button class="btn primary" @click="showCreate = true">＋ {{ L('写一篇日记', 'Write an entry') }}</button><p class="fine">{{ L('无需配置模型。支持 Markdown 编辑和预览。', 'No AI setup required. Edit and preview Markdown.') }}</p></div>
         <template v-else>
           <header class="editor-heading"><div><h2>{{ selected.title }}</h2><p :title="selected.path || ''">{{ kindName(selected.kind) }} · {{ selected.kind === 'file' ? selected.relativePath : L('保存在本地数据库', 'Stored in local database') }}</p></div><button class="btn primary" @click="save" :disabled="!dirty || saving || opening">{{ saving ? L('保存中…', 'Saving…') : L('保存', 'Save') }} <kbd>⌘ / Ctrl S</kbd></button></header>
-          <div class="editor-options"><div class="seg" :aria-label="L('编辑器视图', 'Editor view')"><button :class="{on:mode==='source'}" @click="mode='source'">{{ L('编辑', 'Edit') }}</button><button :class="{on:mode==='split'}" @click="mode='split'">{{ L('分栏', 'Split') }}</button><button :class="{on:mode==='preview'}" @click="mode='preview'">{{ L('预览', 'Preview') }}</button></div><span class="spacer"></span><button class="btn small quiet" @click="showHistory" :disabled="historyBusy || opening">{{ L('历史版本', 'Versions') }}</button><button class="btn small quiet" @click="download">{{ L('导出 .md', 'Export .md') }}</button></div>
+          <div class="editor-options"><div class="seg" :aria-label="L('编辑器视图', 'Editor view')"><button :class="{on:mode==='source'}" @click="mode='source'">{{ L('编辑', 'Edit') }}</button><button :class="{on:mode==='split'}" @click="mode='split'">{{ L('分栏', 'Split') }}</button><button :class="{on:mode==='preview'}" @click="mode='preview'">{{ L('预览', 'Preview') }}</button></div><span class="spacer"></span><button class="btn small" v-if="selected.date && selected.kind !== 'report'" :aria-expanded="materials" @click="materials = !materials; materialScope = null">{{ L('当天素材', 'Day material') }}</button><button class="btn small quiet" @click="showHistory" :disabled="historyBusy || opening">{{ L('历史版本', 'Versions') }}</button><button class="btn small quiet" @click="download">{{ L('导出 .md', 'Export .md') }}</button></div>
+          <journal-materials v-if="materials" :key="materialVersion" :date="selected.date" :scope="materialScope" :text="text" :disabled="opening || saving" @insert="insertMaterial" @close="materials=false"></journal-materials>
           <div v-if="history" class="version-list"><p class="fine">{{ L('最近 50 个修改前版本。载入后需要手动保存。', 'Up to 50 previous versions. Save manually after loading.') }}</p><p v-if="!history.length">{{ L('还没有历史版本。首次修改保存后会保留旧版。', 'The original version is kept when you first save an edit.') }}</p><button v-for="revision in history" :key="revision.id" class="btn small" @click="restore(revision)" :disabled="saving || opening">{{ timeLabel(revision.createdAt) }} · #{{ revision.id }}</button></div>
           <div class="markdown-toolbar" v-if="mode !== 'preview'" :aria-label="L('Markdown 格式', 'Markdown formatting')">
             <button @click="format('heading')" :title="L('标题', 'Heading')">H2</button><button @click="format('bold')" :title="L('粗体 Ctrl/⌘ B', 'Bold Ctrl/⌘ B')"><b>B</b></button><button @click="format('italic')" :title="L('斜体 Ctrl/⌘ I', 'Italic Ctrl/⌘ I')"><i>I</i></button><button @click="format('strike')" :title="L('删除线', 'Strikethrough')"><s>S</s></button><span></span><button @click="format('list')" :title="L('无序列表', 'Bullet list')">≡</button><button @click="format('ordered')" :title="L('有序列表', 'Numbered list')">1.</button><button @click="format('task')" :title="L('待办', 'Task list')">☑</button><button @click="format('quote')" :title="L('引用', 'Quote')">❞</button><button @click="format('code')" :title="L('行内代码', 'Inline code')">&lt;/&gt;</button><button @click="format('block')" :title="L('代码块', 'Code block')">{ }</button><button @click="format('link')" :title="L('链接', 'Link')">↗</button><button @click="format('table')" :title="L('表格', 'Table')">▦</button><span></span><button @click="undoEdit()" :title="L('撤销', 'Undo')">↶</button><button @click="undoEdit(true)" :title="L('重做', 'Redo')">↷</button>

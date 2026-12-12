@@ -185,3 +185,18 @@ test('今日保存令牌能检测库内、文件及目录变化', (t) => {
   saveJournal(db, cfg, date, '# 保存');
   assert.notEqual(journalSaveRevision(db, cfg, date), initial);
 });
+
+test('空日期标题不算已写；截断长行后每处命中的摘录与文档偏移一致', (t) => {
+  const { db, cfg } = setup(t);
+  const doc = createLibraryDocument(db, cfg, date).document;
+  assert.equal(listLibraryDocuments(db, cfg).documents[0].hasBody, false);
+  const markdown = '# 复核\r\n\r\nİ' + '数据'.repeat(65) + ' Mes MES mes';
+  saveLibraryDocument(db, cfg, { ...doc, markdown });
+  assert.equal(listLibraryDocuments(db, cfg).documents[0].hasBody, true);
+  const { hits } = searchLibraryDocuments(db, cfg, 'MES');
+  assert.deepEqual(hits.map((h) => markdown.slice(h.start, h.end)), ['Mes', 'MES', 'mes']);
+  for (const hit of hits) {
+    assert.ok(hit.excerpt.startsWith('…'));
+    assert.equal(hit.excerpt.slice(hit.excerptMatchStart, hit.excerptMatchStart + 3), markdown.slice(hit.start, hit.end));
+  }
+});

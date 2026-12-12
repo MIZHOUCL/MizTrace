@@ -29,12 +29,13 @@ import { installShellHook } from '../collect/shell.js';
 import { templatesOf, pickTemplate, BUILTIN_TEMPLATES } from '../ai/templates.js';
 import { sourceDiscovery } from './source-discovery.js';
 import { normalizeLibraryRoots } from '../journal-roots.js';
-import { listLibraryDocuments, searchLibraryDocuments, readLibraryDocument, createLibraryDocument, saveLibraryDocument, libraryHistory, journalSaveRevision } from '../journal-library.js';
+import { validateJournalDate, listLibraryDocuments, searchLibraryDocuments, readLibraryDocument, createLibraryDocument, saveLibraryDocument, libraryHistory, journalSaveRevision } from '../journal-library.js';
 import { journalError } from '../journal-files.js';
 import { reportSources, selectedReportSources } from '../reports.js';
 import { REPORT_TEMPLATES, reportTemplatesOf, pickReportTemplate, normalizeReportTemplates } from '../report-templates.js';
 import { createReport, listReports, readReport, saveReport } from '../report-store.js';
 import { prepareReportPrompt, generateReport, localReport } from '../ai/reports.js';
+import { activityDistribution } from '../activity-distribution.js';
 
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.md': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
@@ -365,6 +366,28 @@ export async function startServer(opts) {
     async 'GET /api/journals/history'(q) {
       return libraryHistory(db, cfg, q.get('id'), q.get('revision'));
     },
+    // Backfill is explicit and local only. Do not replace the normal day cache
+    // with a partial result when the user also configured remote SVN history.
+    async 'POST /api/activity/collect'(q, body) {
+      const date = validateJournalDate(body.date);
+      if (date > todayLocalDate(cfg.cutoffHour)) throw journalError('不能补采未来日期');
+      const localCfg = { ...cfg, svn: { ...cfg.svn, remote: false } };
+      const day = buildDay(localCfg, dayRange(date, cfg.cutoffHour), flags, db);
+      dayCache.delete(date);
+      return { date, sources: sourcesOf(day) };
+    },
+    async 'GET /api/activity'(q) {
+      return activityDistribution(db, {
+        from: q.get('from'),
+        to: q.get('to'),
+        project: q.get('project'),
+        source: q.get('source'),
+        gapMinutes: q.get('gap'),
+        excludeProjects: cfg.excludeProjects,
+        timeZone: cfg.effectiveTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        today: todayLocalDate(cfg.cutoffHour),
+      });
+    },
     async 'GET /api/state'() {
       return {
         today: todayLocalDate(cfg.cutoffHour),
@@ -454,10 +477,21 @@ export async function startServer(opts) {
       const stray = notes.images.filter((i) => !i.forKey && !i.entryId);
       if (!text && !stray.length) throw new Error('手记是空的');
       if (notes.entries.length >= MAX_NOTE_ENTRIES) throw new Error(`一天最多 ${MAX_NOTE_ENTRIES} 条手记`);
+      validateJournalDate(localDate);
+      let ts = new Date().toISOString();
+      if (body.time != null && body.time !== '') {
+        if (typeof body.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(body.time)) throw journalError('请选择有效的发生时间');
+        const [hour, minute] = body.time.split(':').map(Number);
+        const [y, m, d] = localDate.split('-').map(Number);
+        // A 01:00 note on a diary day starting at 04:00 belongs to the following calendar morning.
+        const at = new Date(y, m - 1, d + Number(hour < cfg.cutoffHour), hour, minute);
+        if (at.getHours() !== hour || at.getMinutes() !== minute) throw journalError('该时间在当前时区不存在，请重新选择');
+        ts = at.toISOString();
+      }
       const id = crypto.randomBytes(4).toString('hex');
       const next = setNotes(db, localDate, {
-        entries: [...notes.entries, { id, text, ts: new Date().toISOString() }],
-        images: notes.images.map((i) => (i.forKey || i.entryId ? i : { ...i, entryId: id })),
+        entries: [...notes.entries, { id, text, ts }],
+        images: notes.images.map((i) => (i.forKey || i.entryId ? i : { ...i, entryId: id, ...(body.time ? { ts } : {}) })),
       });
       return { ok: true, notes: publicNotes(next) };
     },

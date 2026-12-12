@@ -219,3 +219,20 @@ test('每个泡泡可存写法要求：写入后 /api/day 带回来，预览的 
     delete process.env.MIZTRACE_DATA_DIR;
   }
 });
+
+test('活动接口只读已保存手记，补记凌晨时间遵守日界，删除后不再可见', { skip: SKIP }, async () => {
+  const { srv, call, dir } = await boot({ effectiveTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  try {
+    const date = '2026-12-10', url = '/api/activity?from=' + date + '&to=' + date;
+    assert.equal((await fetch('http://127.0.0.1:' + srv.port + url)).status, 401);
+    assert.equal((await call('GET', '/api/activity?from=2026-02-30')).status, 400);
+    assert.equal((await call('POST', '/api/day/note', { date, text: '测试', time: '25:61' })).status, 400);
+    const saved = await (await call('POST', '/api/day/note', { date, text: '测试', time: '01:15' })).json();
+    const event = (await (await call('GET', url)).json()).blocks[0].events[0];
+    assert.equal(new Date(event.occurredAt).getDate(), 11);
+    assert.equal(event.hour, 1);
+    assert.equal(event.date, date);
+    await call('POST', '/api/day/note/delete', { date, id: saved.notes.entries[0].id });
+    assert.equal((await (await call('GET', url)).json()).totals.eventCount, 0);
+  } finally { await srv.close(); fs.rmSync(dir, { recursive: true, force: true }); delete process.env.MIZTRACE_DATA_DIR; }
+});

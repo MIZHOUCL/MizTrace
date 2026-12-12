@@ -1,5 +1,6 @@
 /** 日记库直接读取本地存储，不触发采集，也不调用模型。 */
 import fs from 'node:fs';
+import { literalSearch } from '../web/lib/highlight.js';
 import path from 'node:path';
 import { getDayState, setDraft } from './db.js';
 import { stripAnnotations } from './journal.js';
@@ -15,7 +16,10 @@ const normalize = (s) => String(s ?? '').replace(/\r\n/g, '\n').trimEnd();
 const same = (a, b) => normalize(a) === normalize(b);
 const titleOf = (md, fallback) => String(md ?? '').match(/^#\s+(.+)$/m)?.[1]?.trim().slice(0, 160) || fallback;
 const fileId = (root, relative) => `file:${digest(root).slice(0, 24)}:${Buffer.from(relative).toString('base64url')}`;
-const summary = ({ markdown, revision, ...doc }) => doc;
+// A newly created date heading is a placeholder, not a finished entry.
+const summary = ({ markdown, revision, ...doc }) => ({ ...doc,
+  hasBody: Boolean(String(markdown ?? '').trim().replace(/^#\s+[^\n]+(?:\n|$)/, '').trim()),
+});
 
 export function validateJournalDate(date) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
@@ -114,7 +118,7 @@ export function searchLibraryDocuments(db, cfg, query, kind = 'all') {
     throw journalError('请输入 1 到 120 个字符的搜索内容');
   }
   if (!SEARCHABLE_KINDS.has(kind)) throw journalError('日记类型无效');
-  const needle = query.trim().toLocaleLowerCase('en-US');
+  const pattern = literalSearch(query.trim());
   const { documents, warnings } = listLibraryDocuments(db, cfg);
   const hits = [];
   let total = 0;
@@ -130,17 +134,16 @@ export function searchLibraryDocuments(db, cfg, query, kind = 'all') {
     catch { warnings.push('《' + entry.title + '》读取失败，已跳过。'); continue; }
 
     for (const [field, value] of [['title', doc.title], ['date', doc.date], ['path', doc.relativePath]]) {
-      if (value && value.toLocaleLowerCase('en-US').includes(needle)) {
+      if (value && value.search(pattern) >= 0) {
         addHit({ documentId: doc.id, kind: doc.kind, title: doc.title, date: doc.date, field, line: null, start: null, end: null, excerpt: value });
       }
     }
 
     const markdown = doc.markdown ?? '';
-    const haystack = markdown.toLocaleLowerCase('en-US');
-    let cursor = 0, lineNumber = 1, lineStart = 0, lineEnd = markdown.indexOf('\n');
-    while (cursor <= haystack.length - needle.length) {
-      const start = haystack.indexOf(needle, cursor);
-      if (start < 0) break;
+    let lineNumber = 1, lineStart = 0, lineEnd = markdown.indexOf('\n');
+    for (const match of markdown.matchAll(pattern)) {
+      if (hits.length >= MAX_SEARCH_RESULTS) { total++; continue; }
+      const start = match.index, end = start + match[0].length;
       while (lineEnd >= 0 && lineEnd < start) {
         lineStart = lineEnd + 1;
         lineNumber++;
@@ -148,13 +151,12 @@ export function searchLibraryDocuments(db, cfg, query, kind = 'all') {
       }
       const endOfLine = lineEnd < 0 ? markdown.length : lineEnd;
       const excerptStart = Math.max(lineStart, start - 100);
-      const excerptEnd = Math.min(endOfLine, start + needle.length + 100);
+      const excerptEnd = Math.min(endOfLine, end + 100);
       addHit({
         documentId: doc.id, kind: doc.kind, title: doc.title, date: doc.date, field: 'content', line: lineNumber,
-        start, end: start + needle.length,
+        start, end, revision: doc.revision, excerptMatchStart: start - excerptStart + Number(excerptStart > lineStart),
         excerpt: (excerptStart > lineStart ? '…' : '') + markdown.slice(excerptStart, excerptEnd) + (excerptEnd < endOfLine ? '…' : ''),
       });
-      cursor = start + needle.length;
     }
   }
   return { query: query.trim(), hits, total, truncated: total > MAX_SEARCH_RESULTS, warnings };
