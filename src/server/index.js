@@ -339,6 +339,16 @@ export async function startServer(opts) {
       if (!job) throw journalError('生成任务已失效，请到报告历史中查看是否已经保存。', 404);
       return job;
     },
+    async 'PUT /api/ui/list'(q, body) {
+      const { name, collapsed } = body ?? {};
+      if (!['journal', 'work', 'experience'].includes(name) || typeof collapsed !== 'boolean') {
+        throw journalError('列表设置无效', 400, 'INVALID_LIST_PREFERENCE');
+      }
+      const ui = { ...cfg.ui, collapsedLists: { ...cfg.ui?.collapsedLists, [name]: collapsed } };
+      saveConfig({ ...cfg, ui });
+      cfg.ui = ui;
+      return { ok: true };
+    },
     async 'GET /api/journals/directories'() {
       return { directories: cfg.journalLibrary?.roots ?? [] };
     },

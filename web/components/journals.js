@@ -1,4 +1,5 @@
 import { api } from '../lib/api.js';
+import { ListPane } from './list-pane.js';
 import { renderMd } from '../lib/md.js';
 import { lang } from '../lib/i18n.js';
 import { formatSelection } from '../lib/editor.js';
@@ -10,7 +11,7 @@ const { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, h } = window
 const Highlight = ({ value, query, target }) => h('span', highlightText(value, query, target).map((part) =>
   part.match ? h('mark', { class: { 'hit-target': part.target } }, part.text) : part.text));
 export const JournalLibrary = {
-  components: { JournalDirectories, Highlight, JournalMaterials },
+  components: { ListPane, JournalDirectories, Highlight, JournalMaterials },
   props: { active: Boolean, today: String, config: Object },
   emits: ['saved'],
   setup(props, { expose, emit }) {
@@ -24,11 +25,6 @@ export const JournalLibrary = {
     const mode = ref('split'), newDate = ref(props.today), showCreate = ref(false), history = ref(null);
     const conflict = ref(false), historyBusy = ref(false);
     const directories = ref([]), managing = ref(false);
-    const listCollapsed = ref(localStorage.getItem('mt_journal_list_collapsed') === '1');
-    function toggleList() {
-      listCollapsed.value = !listCollapsed.value;
-      localStorage.setItem('mt_journal_list_collapsed', listCollapsed.value ? '1' : '0');
-    }
     async function directoriesChanged(roots) {
       directories.value = roots;
       await refresh();
@@ -274,7 +270,7 @@ export const JournalLibrary = {
     expose({ openSaved, openDocument, openDate, refresh });
     const searchFieldName = (field) => ({ content: L('正文', 'Content'), title: L('标题', 'Title'), date: L('日期', 'Date'), path: L('路径', 'Path') })[field];
     return { L, documents, warnings, search, filter, filtered, searchResults, searchWarnings, searchTotal, searchTruncated, searchBusy, searchError, searchFieldName, selected, text, editor, loading, opening, saving, error, message,
-      directories, managing, listCollapsed, toggleList, directoriesChanged, canChangeDirectories: () => !dirty.value && !saving.value && !opening.value,
+      directories, managing, directoriesChanged, canChangeDirectories: () => !dirty.value && !saving.value && !opening.value,
       mode, newDate, showCreate, history, conflict, historyBusy, dirty, html, charCount, kindName, timeLabel,
       refresh, openDocument, openSearchResult, activeHit, materials, materialScope, materialVersion, insertMaterial, create, save, download, input, format, undoEdit, showHistory, restore, onPreviewClick };
   },
@@ -287,11 +283,12 @@ export const JournalLibrary = {
     <form v-if="showCreate" class="create-journal" @submit.prevent="create"><label>{{ L('日记日期', 'Date') }} <input type="date" v-model="newDate" required></label><button class="btn primary" :disabled="opening || saving">{{ L('创建 / 打开', 'Create / Open') }}</button><span class="fine">{{ L('同一天已有记录时直接打开。新日记先保存在本机。', 'Existing dates open directly. New entries are stored locally.') }}</span></form>
     <p v-for="warning in warnings" :key="warning" class="library-notice">{{ warning }}</p>
     <journal-directories v-if="managing" :directories="directories" :can-change="canChangeDirectories" @close="managing=false" @changed="directoriesChanged"></journal-directories>
-    <div class="library-layout" :class="{'list-collapsed':listCollapsed}">
-      <aside class="journal-list" :aria-label="L('历史日记', 'Past entries')">
-        <div class="journal-list-heading"><strong v-if="!listCollapsed">{{ L('全部记录', 'All entries') }}</strong><button class="btn small quiet" @click="toggleList" :aria-expanded="!listCollapsed" :aria-label="listCollapsed ? L('展开日记列表', 'Expand journal list') : L('收起日记列表', 'Collapse journal list')" :title="listCollapsed ? L('展开日记列表', 'Expand journal list') : L('收起日记列表', 'Collapse journal list')">{{ listCollapsed ? '›' : '‹' }}</button></div>
-        <button v-if="listCollapsed" class="btn small quiet collapsed-folders" @click="managing=true" :title="L('管理日记目录', 'Journal folders')" :aria-label="L('管理日记目录', 'Journal folders')">▤</button>
-        <template v-if="!listCollapsed">
+    <div class="library-layout">
+      <list-pane class="journal-list" name="journal" :heading="L('全部记录', 'All entries')" :aria-label="L('历史日记', 'Past entries')"
+        :expand-label="L('展开日记列表', 'Expand journal list')" :collapse-label="L('收起日记列表', 'Collapse journal list')">
+        <template #collapsed>
+          <button class="btn small quiet collapsed-folders" @click="managing=true" :title="L('管理日记目录', 'Journal folders')" :aria-label="L('管理日记目录', 'Journal folders')">▤</button>
+        </template>
         <div class="journal-search"><input type="search" v-model="search" maxlength="120" :placeholder="L('搜索标题、正文、日期或路径…', 'Search titles, content, dates or paths…')" :aria-label="L('全局搜索日记', 'Search all entries')"><select v-model="filter" :aria-label="L('日记类型', 'Entry type')"><option value="all">{{ L('全部记录', 'All entries') }}</option><option value="file">{{ kindName('file') }}</option><option value="journal">{{ kindName('journal') }}</option><option value="draft">{{ kindName('draft') }}</option><option value="report">{{ kindName('report') }}</option></select></div>
         <div class="journal-entries" :aria-busy="loading || searchBusy">
           <template v-if="search.trim()">
@@ -315,8 +312,7 @@ export const JournalLibrary = {
           </template>
         </div>
         <footer class="journal-list-footer"><span class="fine">{{ directories.length }} {{ L('个目录 · Markdown + 本地记录', 'folders · Markdown + local entries') }}</span><button class="btn small quiet" @click="managing=true">{{ L('管理日记目录', 'Journal folders') }} ↗</button></footer>
-        </template>
-      </aside>
+      </list-pane>
       <section class="journal-workspace" :aria-busy="opening">
         <p v-if="error" class="library-error" role="alert">{{ error }}</p>
         <div v-if="conflict && selected" class="conflict-actions"><button class="btn small" @click="download">{{ L('导出我的编辑', 'Export my edits') }}</button><button class="btn small" @click="openDocument(selected.id)">{{ L('重新打开最新版本', 'Reopen latest version') }}</button></div>

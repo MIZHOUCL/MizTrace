@@ -103,8 +103,20 @@ createApp({
       toastTimer = setTimeout(() => (toast.value = null), 6000);
     }
 
+    // 桌面版本地端口随启动变化，列表偏好从本机配置恢复。
+    const collapsedLists = {};
+    let savingList = Promise.resolve();
+    window.Vue.provide('listPreferences', {
+      collapsedLists,
+      save(name, collapsed) {
+        collapsedLists[name] = collapsed;
+        savingList = savingList.then(() => api('PUT', '/api/ui/list', { name, collapsed }))
+          .catch(() => showToast(L('未能保存列表布局，下次打开时可能恢复原状。', 'Could not save the list layout for next time.')));
+      },
+    });
     async function loadState() {
       const s = await api('GET', '/api/state');
+      Object.assign(collapsedLists, s.config.ui?.collapsedLists);
       Object.assign(state, s);
       if (!sources.value) sources.value = s.settingsSources;
       if (!date.value) date.value = s.today;

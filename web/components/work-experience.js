@@ -1,9 +1,11 @@
 import { api } from '../lib/api.js';
+import { ListPane } from './list-pane.js';
 import { L } from '../lib/activity.js';
 import { lang } from '../lib/i18n.js';
 
 const { ref, computed, watch, onBeforeUnmount } = window.Vue;
 export const WorkExperience = {
+  components: { ListPane },
   props: { items: Array, selected: Object },
   emits: ['back'],
   setup(props) {
@@ -46,13 +48,13 @@ export const WorkExperience = {
   },
   template: `
     <div v-if="projects.size" class="work-grid">
-      <aside class="work-rail">
-        <h2>{{ L('选择已核实的事项','Select verified work') }}</h2>
+      <list-pane class="work-rail" name="experience" :heading="L('选择已核实的事项','Select verified work')"
+        :expand-label="L('展开已核实事项列表','Expand verified work list')" :collapse-label="L('收起已核实事项列表','Collapse verified work list')">
         <select v-model="project" :aria-label="L('经历所属项目','Project')"><option v-for="[id,name] in projects" :value="id" :key="id">{{ name }}</option></select>
         <label v-for="item in choices" :key="item.id" class="work-tick">
           <input type="checkbox" v-model="ids" :value="item.id"><span>{{ item.title }} <small>v{{ item.version }}</small></span>
         </label>
-      </aside>
+      </list-pane>
       <section class="work-detail experience">
         <h2>{{ L('简历 · 项目经历','Résumé · Project experience') }}</h2>
         <p>{{ L('只采用你核实过的个人贡献、结果和记录月份。项目名可用别名，原始对话、内部标题和验证笔记不写入。','Uses verified contributions, outcomes and months only. Internal titles, conversations and verification notes stay private.') }}</p>

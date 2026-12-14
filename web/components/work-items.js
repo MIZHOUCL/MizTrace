@@ -1,4 +1,5 @@
 import { api } from '../lib/api.js';
+import { ListPane } from './list-pane.js';
 import { L, clock, sourceName, projectName } from '../lib/activity.js';
 import { shiftIso } from '../lib/format.js';
 import { highlightText } from '../lib/highlight.js';
@@ -18,7 +19,7 @@ const clean = (text) => text.trim().toLowerCase();
 const matches = (text, query) => String(text || '').toLowerCase().includes(clean(query));
 const blank = { title: '', projectId: '', contribution: '', outcome: '', verification: '', next: '', status: 'ongoing', refs: [], ignored: [] };
 export const WorkItems = {
-  components: { WorkExperience, Highlight },
+  components: { ListPane, WorkExperience, Highlight },
   props: { active: Boolean, today: String, config: Object },
   emits: ['open-date', 'collect'],
   setup(props, { emit }) {
@@ -218,7 +219,8 @@ export const WorkItems = {
       <p v-if="message && !dirty" class="work-success" role="status">{{ message }}</p>
       <p v-if="data.truncated" class="activity-notice">{{ L('关联窗口已达 5000 条记录，请缩小日期范围。','5,000 records reached. Narrow the date range.') }}</p>
       <div class="work-grid">
-        <aside class="work-rail">
+        <list-pane class="work-rail" name="work" :heading="L('事项列表','Work items')"
+          :expand-label="L('展开事项列表','Expand work item list')" :collapse-label="L('收起事项列表','Collapse work item list')">
           <div class="seg"><button :class="{on:tab==='candidates'}" @click="show('candidates')">{{ L('发现','Discover') }} {{ candidates.length }}</button><button :class="{on:tab==='items'}" @click="show('items')">{{ L('我的事项','My work') }} {{ saved.length }}</button></div>
           <p>{{ tab==='items' ? L('已保存的事项跨日期保留。','Saved work stays across dates.') : L('本机关联建议 · 选一件核对','Local suggestions · select to review') }}</p>
           <div class="work-cards">
@@ -232,7 +234,7 @@ export const WorkItems = {
             <button class="btn small" v-if="visible.length>listLimit" @click="listLimit+=40">{{ L('查看更多','More') }}</button>
           </div>
           <p v-if="!visible.length">{{ tab==='items' ? L('这里还没有匹配的事项。','No matching items yet.') : L('当前没有匹配的建议。','No matching suggestions.') }}</p>
-        </aside>
+        </list-pane>
 
         <section class="work-detail" v-if="draft">
           <div class="work-meta">
