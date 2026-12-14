@@ -1,8 +1,8 @@
 {
   "name": "miztrace-desktop",
   "productName": "MizTrace",
-  "version": "0.6.4",
-  "description": "MizTrace: private work journals and Markdown editor",
+  "version": "1.0.0",
+  "description": "MizTrace keeps work journals, project timelines and reports on your computer.",
   "author": "MizTrace contributors",
   "license": "SEE LICENSE IN LICENSE",
   "main": "main.cjs",

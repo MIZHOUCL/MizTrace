@@ -159,7 +159,8 @@ async function launch() {
       };
       check();
     })`);
-    const saved = await mainWindow.webContents.executeJavaScript(`(async () => {
+    const reopening = process.env.MIZTRACE_DESKTOP_SMOKE_REOPEN === '1';
+    const saved = reopening || await mainWindow.webContents.executeJavaScript(`(async () => {
       const headers = {'content-type':'application/json', 'x-miztrace-token': sessionStorage.getItem('dt_token')};
       const create = await fetch('/api/journals', {method:'POST', headers, body:JSON.stringify({date:'2026-11-27'})});
       const {document} = await create.json();
@@ -167,7 +168,29 @@ async function launch() {
       return save.ok && (await save.json()).markdown === '# Desktop smoke';
     })()`);
     if (!saved) throw new Error('桌面日记保存失败');
-    if (process.env.MIZTRACE_DESKTOP_SMOKE_OUTPUT) fs.writeFileSync(process.env.MIZTRACE_DESKTOP_SMOKE_OUTPUT, JSON.stringify({ ok: true, sqlite: ready.sqlite, saved, bridge, updateDialog, node: ready.nodeVersion, platform: process.platform, arch: process.arch }));
+    const found = await mainWindow.webContents.executeJavaScript(`(async () => {
+      document.querySelector('.update-modal .foot button').click();
+      document.querySelector('.module-sidebar nav button[aria-label="日记库"]').click();
+      const deadline = Date.now() + 10000;
+      async function waitFor(check) {
+        while (Date.now() < deadline) {
+          const value = check();
+          if (value) return value;
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw new Error('日记库搜索或原文定位超时');
+      }
+      const search = await waitFor(() => document.querySelector('.journal-search input'));
+      search.value = 'Desktop smoke';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      const hit = await waitFor(() => document.querySelector('.search-result .search-excerpt .hit-target'));
+      hit.closest('button').click();
+      return waitFor(() => {
+        const editor = document.querySelector('.editor-panes textarea');
+        return editor?.value === '# Desktop smoke' && editor.value.slice(editor.selectionStart, editor.selectionEnd) === search.value;
+      });
+    })()`);
+    if (process.env.MIZTRACE_DESKTOP_SMOKE_OUTPUT) fs.writeFileSync(process.env.MIZTRACE_DESKTOP_SMOKE_OUTPUT, JSON.stringify({ ok: true, sqlite: ready.sqlite, saved: !reopening && saved, found, reopening, bridge, updateDialog, node: ready.nodeVersion, platform: process.platform, arch: process.arch, version: app.getVersion() }));
     app.quit();
   }
 }

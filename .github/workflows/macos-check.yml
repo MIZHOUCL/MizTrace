@@ -1,0 +1,46 @@
+name: macOS desktop check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'package.json'
+      - 'desktop/**'
+      - 'scripts/desktop-smoke.mjs'
+      - 'scripts/smoke-macos-packages.mjs'
+      - 'scripts/release-assets.mjs'
+      - '.github/workflows/macos-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Test DMG and ZIP (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Check native architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: node -e "if (process.arch !== process.env.EXPECTED_ARCH) throw Error('Unexpected build architecture')"
+      - run: npm ci --prefix desktop
+      - run: npm run desktop:make
+      - run: node scripts/release-assets.mjs
+      - name: Copy from DMG, launch twice and search the saved entry, then repeat for ZIP
+        run: node scripts/smoke-macos-packages.mjs
