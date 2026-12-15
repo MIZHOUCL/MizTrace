@@ -4,6 +4,7 @@ import path from 'node:path';
 import { openDb, setNotes, upsertEvidence } from '../src/db.js';
 import { evidenceFromGit, evidenceFromSession, evidenceFromNotes } from '../src/facts.js';
 import { workBoard, saveWorkItem, workHistory, workEvidence, deleteWorkItem, experience } from '../src/work-items.js';
+import { activityDistribution } from '../src/activity-distribution.js';
 
 const first = '2026-12-09', second = '2026-12-10', third = '2026-12-11';
 const range = { from: first, to: third };
@@ -26,6 +27,44 @@ function makeNote(db, text) {
   setNotes(db, second, notes);
   for (const row of evidenceFromNotes(notes, second)) upsertEvidence(db, row);
 }
+
+test('历史提问的系统提醒不进活动分布和事项标题，保留提醒之后的提问', t => {
+  const db = setup(t);
+  const reminder = '<system-reminder data-role="additional-data">' + '隐藏上下文'.repeat(55);
+  add(db, 'session', 's#1', reminder + '…');
+  add(db, 'session', 's#2', reminder + '</system-reminder>LIB-108 检查续借提醒');
+  add(db, 'file', 'doc', '增加两条提醒', second, 'p', { path_alias: 'LIB-108 到期提醒.md' });
+  const board = workBoard(db, range);
+  assert.equal(board.events.length, 2);
+  assert.equal(board.candidates[0].title, 'LIB-108 检查续借提醒');
+  const activity = activityDistribution(db, { from: first, to: first });
+  assert.equal(activity.totals.eventCount, 1);
+  assert.equal(activity.blocks[0].events[0].excerpt, 'LIB-108 检查续借提醒');
+  assert.doesNotMatch(JSON.stringify([board, activity]), /system-reminder|隐藏上下文/);
+});
+
+test('跨日期补选只保留指定记录，不扩大自动发现，修改、删除和排除来源即时生效', t => {
+  const db = setup(t);
+  add(db, 'session', 's#1', 'LIB-108 排查续借日期');
+  add(db, 'commit', 'old', '同日其他记录');
+  add(db, 'commit', 'new', 'LIB-108 调整日期', third);
+  makeNote(db, '明天复测');
+  const refs = workBoard(db, range).events.filter(e => e.sourceType !== 'commit');
+  const day = { from: third, to: third };
+  const report = workBoard(db, day, refs);
+  assert.deepEqual(report.events.map(e => e.inRange), [false, false, true]);
+  assert.deepEqual(report.candidates, []);
+  assert.equal(workBoard(db, range).candidates.length, 1);
+  makeNote(db, '改到下周复测');
+  assert.notEqual(workBoard(db, day, refs).events[1].stamp, refs[1].stamp);
+  assert.throws(() => saveWorkItem(db, { title: '续借', projectId: 'p', refs }), { status: 409 });
+  setNotes(db, second, { entries: [] });
+  assert.equal(workBoard(db, day, refs).events.length, 2);
+  assert.deepEqual(workBoard(db, { ...day, excludeProjects: ['private-repo'] }, refs).events, []);
+  assert.throws(() => workBoard(db, day, [{ id: 'invalid', date: first }]), { status: 400 });
+  assert.throws(() => workBoard(db, day, [{ ...refs[0], date: '2026-02-29' }]), { status: 400 });
+  assert.throws(() => workBoard(db, day, Array(201).fill(refs[0])), { status: 400 });
+});
 
 test('实际采集：提问、文件操作、答复、跨日改动与提交可串起，文件在第 4 位也能匹配', (t) => {
   const db = setup(t);

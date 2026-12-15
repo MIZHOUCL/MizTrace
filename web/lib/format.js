@@ -202,6 +202,10 @@ export function blobTitle(m) {
   const files = String(m.title ?? '').match(/^改动 (\d+) 个文件(?:：[^（]*)?(（[^）]+）)?/);
   if (files) return en() ? `${files[1]} files edited${files[2] ? ` ${files[2].replace('（', '(').replace('）', ')')}` : ''}` : `改动 ${files[1]} 个文件${files[2] ?? ''}`;
   if (m.burst) return en() ? `New project (${m.stats?.files ?? ''} files)` : `新增项目（${m.stats?.files ?? ''} 个文件）`;
+  if (en() && m.stats?.files && !m.stats.prompts && !m.stats.commits) {
+    const group = String(m.title ?? '').match(/^(.+) 等 (\d+) 个文件$/);
+    if (group) return group[1] + ' (' + group[2] + ' files)';
+  }
   if (m.category !== '网页') return m.title;
   const items = m.items ?? [];
   const term = items.find((i) => i.term)?.term;

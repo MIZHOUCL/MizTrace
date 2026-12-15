@@ -40,7 +40,7 @@ export function reportSources(db, cfg, input) {
     const entries = getDayState(db, row.local_date).notes.entries.filter((e) => e.text.trim());
     if (!entries.length) continue;
     const content = entries.map((e) => e.text.trim()).join('\n\n');
-    sources.push({ id: `notes:${row.local_date}`, date: row.local_date, kind: 'notes', title: `${row.local_date} 手记`, content, revision: digest(content), selected: true });
+    sources.push({ id: `notes:${row.local_date}`, date: row.local_date, kind: 'notes', title: `${row.local_date} ${options.lang === 'en' ? 'Notes' : '手记'}`, content, revision: digest(content), selected: true });
   }
   const undated = listed.documents.filter((d) => d.kind === 'file' && !d.date).length;
   if (undated) warnings.push(`${undated} 篇 Markdown 未标注日期，不自动归入本期。文件名以 YYYY-MM-DD 开头后即可识别。`);

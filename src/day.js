@@ -17,7 +17,7 @@ import { observeDocuments } from './collect/document-changes.js';
 import { collectBrowser } from './collect/browser.js';
 import { collectShell, shellLogPath } from './collect/shell.js';
 import { buildProjects, attributeSession, projectIdOf, makeResolver } from './attribute.js';
-import { evidenceFromGit, evidenceFromSession, evidenceFromFiles, evidenceFromWeb, evidenceFromShell, evidenceFromNotes, sourceId } from './facts.js';
+import { evidenceFromGit, evidenceFromSession, evidenceFromFiles, evidenceFromWeb, evidenceFromShell, evidenceFromNotes, hintSourceId, sourceId } from './facts.js';
 import { buildModules } from './modules.js';
 import { snapshotJournal } from './journal-history.js';
 import { journalRoot, checkedJournalPath, readJournalFile, replaceJournalFile } from './journal-files.js';
@@ -121,7 +121,7 @@ export function collectAll(cfg, range, flags) {
         '\n',
     );
   }
-  const { sessions, report } = collectSessions(cfg.sessionDirs, range, cfg.cutoffHour, { replies: cfg.sessions?.replies !== false, roots: cfg.roots });
+  const { sessions, report } = collectSessions(cfg.sessionDirs, range, cfg.cutoffHour, { replies: cfg.sessions?.replies !== false, disabledProviders: cfg.sessions?.disabledProviders ?? ['pi', 'openclaw'], roots: cfg.roots });
 
   // 文件系统扫描：仓库外的改动由它负责，仓库内的交给 git，避免重复计数（ADR-019）
   const fileScanOn = cfg.fileScan?.enabled !== false && !flags['no-files'];
@@ -489,6 +489,9 @@ export function buildDay(cfg, range, flags, db, opts = {}) {
   }
 
   const dayState = getDayState(db, range.localDate);
+  for (const [key, hint] of Object.entries(dayState.hints)) {
+    evidenceIndex.set(hintSourceId(range.localDate, key, hint), { source_type: 'hint', excerpt: hint });
+  }
   for (const row of evidenceFromNotes(dayState.notes, range.localDate, cfg.cutoffHour)) {
     upsertEvidence(db, row);
     evidenceIndex.set(sourceId(row.source_type, row.source_ref), row);

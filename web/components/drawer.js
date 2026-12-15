@@ -92,7 +92,7 @@ export const Drawer = {
       return `${OUTLINE_LABEL[it.outlineKind] ?? (en.value ? 'outline' : '大纲')}${en.value ? ': ' : '：'}${it.outline.join(' ／ ')}`;
     }
 
-    return { hint, dirty, timeline, meta, images, src, files, onPaste, label, extra, outlineOf, hhmm, catVar, KIND_LABEL, t, emit };
+    return { en, hint, dirty, timeline, meta, images, src, files, onPaste, label, extra, outlineOf, hhmm, catVar, KIND_LABEL, t, emit };
   },
   template: `
 <aside class="drawer" v-if="module" :class="'c-' + catVar(module.category)" :aria-label="t('drawerLabel')">
@@ -101,7 +101,7 @@ export const Drawer = {
     <button class="btn quiet" @click="$emit('close')" :title="t('closeEsc')" :aria-label="t('close')">×</button>
   </div>
   <p class="meta">{{ meta }}</p>
-  <p class="why">{{ module.why }}<template v-if="module.permanentlyExcluded"> {{ t('excludedForeverNote') }}</template></p>
+  <p class="why">{{ en && module.noteId ? 'Your own notes take priority. Leave this note out to skip it for this diary, or delete it to remove it permanently.' : module.why }}<template v-if="module.permanentlyExcluded"> {{ t('excludedForeverNote') }}</template></p>
   <div class="actions">
     <button class="btn" :class="module.selected ? 'danger' : 'primary'" @click="$emit('pop', module)">{{ module.selected ? t('dontWrite') : t('writeIn') }}</button>
     <button class="btn" v-if="module.projectId && module.projectId !== 'web' && !module.permanentlyExcluded" @click="$emit('exclude', module)">{{ t('excludeProject') }}</button>

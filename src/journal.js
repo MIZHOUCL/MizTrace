@@ -8,7 +8,7 @@
  *   fact    = { text, source_ids: string[], confidence, depth }
  */
 import { hhmm } from './time.js';
-import { pickForWriting } from './collect/signals.js';
+import { excerptEnds, pickForWriting, selectConversation } from './collect/signals.js';
 import { defuseMarkdown, footnoteLabel } from './render.js';
 import { OUTLINE_KIND_LABEL } from './collect/outline.js';
 
@@ -94,7 +94,8 @@ export function journalFromModules(modules, opts = {}) {
     const clones = items.filter((i) => i.kind === 'clone');
     const shells = items.filter((i) => i.kind === 'shell');
     const prompts = items.filter((i) => i.kind === 'prompt');
-    const replies = items.filter((i) => i.kind === 'reply');
+    const conversation = selectConversation(items, maxPrompts, maxPrompts);
+    const replies = conversation.filter((i) => i.kind === 'reply');
     const files = items.filter((i) => i.kind === 'file' || i.kind === 'action-file' || i.kind === 'worktree');
     const commands = items.filter((i) => i.kind === 'action-command');
     const searches = items.filter((i) => i.kind === 'action-search');
@@ -105,13 +106,12 @@ export function journalFromModules(modules, opts = {}) {
     for (const im of items.filter((i) => i.kind === 'image')) facts.push(fact(`图片：${im.label}`, [im.sourceId]));
     for (const c of clones) facts.push(fact(c.label, [c.sourceId]));
     for (const c of commits) facts.push(fact(`提交「${c.label}」${c.scope ? '，' + c.scope : ''}`, [c.sourceId]));
-    const chosenPrompts = pickForWriting(prompts, maxPrompts);
+    const chosenPrompts = conversation.filter((i) => i.kind === 'prompt');
     for (const p of chosenPrompts) {
       const rep = p.repeats > 1 ? `（重复 ${p.repeats} 次）` : '';
       facts.push(fact(`提问：${p.label}${rep}`, [p.sourceId, ...(p.altSourceIds ?? []).slice(0, 4)]));
-      const r = replyOf.get(p.sourceId);
-      // 回复紧跟在它答的那条提问下面：这是「AI 实际做了什么」的唯一直接证据
-      if (r) facts.push(fact(`回复：${cut(r.label, 160)}`, [r.sourceId], 'confirmed', 1));
+      const r = replyOf.get(p.sourceId) ?? (p.altSourceIds ?? []).map(id => replyOf.get(id)).find(Boolean);
+      if (r) facts.push(fact(`回复：${excerptEnds(r.label.replace(/\s+/g, ' '), 160)}`, [r.sourceId], 'confirmed', 1));
     }
     if (prompts.length > maxPrompts) {
       const rest = prompts.filter((p) => !chosenPrompts.includes(p));
@@ -220,7 +220,7 @@ export function renderJournalMarkdown(journal, meta) {
     return `${'  '.repeat(f.depth ?? 0)}- ${defuseMarkdown(f.text)}${refs}${mark}${hint}`;
   };
 
-  if (!journal.sections.length && !journal.highlights.length) {
+  if (!journal.sections.length && !journal.highlights.length && !journal.overview?.length && !journal.summary) {
     lines.push(`${heading ? '这段时间' : '今天'}没有可写进日记的内容。`, '');
     if (journal.excludedCount) lines.push(`> ${journal.excludedCount} 个模块被排除，未写入。`, '');
     if (footer) lines.push(`> ${footer}`, '');

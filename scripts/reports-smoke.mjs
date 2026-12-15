@@ -64,8 +64,11 @@ try {
   await page.screenshot({ path: path.join(data, 'report-timeout-settings.png'), fullPage: true });
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
   // 固定日期，让回归不依赖执行日期。
-  await page.getByLabel('开始日期', { exact: true }).fill('2026-11-23');
-  await page.getByLabel('结束日期', { exact: true }).fill('2026-11-27');
+  const dates = page.locator('.report-dates');
+  const startDate = dates.getByLabel('开始日期', { exact: true });
+  const endDate = dates.getByLabel('结束日期', { exact: true });
+  await startDate.fill('2026-11-23');
+  await endDate.fill('2026-11-27');
   await page.getByRole('button', { name: '加载 / 刷新素材', exact: true }).click();
   await page.locator('.report-source-list input').waitFor();
   assert.equal(await page.locator('.report-source-list input:checked').count(), 1);
@@ -137,8 +140,8 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, '窄窗口不横向溢出');
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole('button', { name: '本月', exact: true }).click();
-  await page.getByLabel('开始日期', { exact: true }).fill('2026-11-01');
-  await page.getByLabel('结束日期', { exact: true }).fill('2026-11-30');
+  await startDate.fill('2026-11-01');
+  await endDate.fill('2026-11-30');
   await page.getByRole('button', { name: '加载 / 刷新素材', exact: true }).click();
   await page.getByRole('button', { name: '预览素材并生成报告 →', exact: true }).click();
   await page.getByRole('button', { name: '保存素材汇编（不调用AI）', exact: true }).click();
@@ -189,8 +192,8 @@ try {
   await page.getByRole('heading', { name: '把每天的进展，写成一份好报告' }).waitFor();
   assert.equal(await page.getByLabel('报告模板', { exact: true }).inputValue(), copied.id);
   await page.getByRole('button', { name: '本月', exact: true }).click();
-  await page.getByLabel('开始日期', { exact: true }).fill('2026-11-01');
-  await page.getByLabel('结束日期', { exact: true }).fill('2026-11-30');
+  await startDate.fill('2026-11-01');
+  await endDate.fill('2026-11-30');
   await page.getByRole('button', { name: '加载 / 刷新素材', exact: true }).click();
   await page.getByRole('button', { name: '预览素材并生成报告 →', exact: true }).click();
   await page.locator('.report-prompt-preview > summary').click();

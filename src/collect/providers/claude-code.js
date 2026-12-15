@@ -6,11 +6,12 @@
  * 逐条说明见规划文档 PRIOR_ART.md §3.1，归属见 THIRD_PARTY_NOTICES.md。
  *
  * 除了用户提问与工具调用，还记每一轮的**最终回复**（ADR-022）：一轮 = 一条真实提问到下一条真实提问之间，
- * 助手最后一段 text 就是它对这轮工作的交代。只记这一段、截前 300 字，中间的思考与工具输出一概不读。
+ * 助手最后一段 text 就是它对这轮工作的交代。只记这一段、长回复保留首尾共 300 字，中间的思考与工具输出一概不读。
  */
 import fs from 'node:fs';
-import { keepPrompt } from '../signals.js';
+import { excerptEnds, keepPrompt, stripSessionContext } from '../signals.js';
 import path from 'node:path';
+import { finishCall, recordCall, safeCommand } from './tool-status.js';
 import { inRange, localDateOf } from '../../time.js';
 
 export const id = 'claude-code';
@@ -33,11 +34,11 @@ export function detect(dirs) {
 
 export function cleanPrompt(text) {
   if (typeof text !== 'string') return null;
-  const t = text.trim();
+  const t = stripSessionContext(text);
   if (!t) return null;
   if (NOISE_PREFIX.some((p) => t.startsWith(p))) return null;
   const collapsed = t.replace(/\s+/g, ' ');
-  return collapsed.length > 400 ? `${collapsed.slice(0, 400)}…` : collapsed;
+  return excerptEnds(collapsed, 400);
 }
 
 /**
@@ -59,7 +60,7 @@ export function cleanReply(text, max = MAX_REPLY_CHARS) {
     .replace(/\s+/g, ' ')
     .trim();
   if (!t) return null;
-  return t.length > max ? `${t.slice(0, max)}…` : t;
+  return excerptEnds(t, max);
 }
 
 /** message.content 允许是字符串，或数组（只取 type:'text' 块）。 */
@@ -94,7 +95,7 @@ export function extractActions(message) {
       if (typeof fp === 'string' && fp) out.push({ kind: 'file', value: fp });
     } else if (b.name === 'Bash') {
       const desc = b.input?.description || b.input?.command;
-      if (typeof desc === 'string' && desc.trim()) out.push({ kind: 'command', value: desc.replace(/\s+/g, ' ').trim().slice(0, 80) });
+      if (safeCommand(desc)) out.push({ kind: 'command', value: desc.replace(/\s+/g, ' ').trim().slice(0, 80) });
     } else if (b.name === 'WebSearch') {
       const q = b.input?.query;
       if (typeof q === 'string' && q) out.push({ kind: 'search', value: q.slice(0, 80) });
@@ -218,7 +219,11 @@ export function collect(dirs, range, cutoffHour, opts = {}) {
       if (rec.timestamp < s.firstTs) s.firstTs = rec.timestamp;
       if (rec.timestamp > s.lastTs) s.lastTs = rec.timestamp;
 
+      const blocks = Array.isArray(rec.message?.content) ? rec.message.content : [];
       if (rec.type === 'user') {
+        for (const b of blocks) {
+          if (b?.type === 'tool_result') finishCall(s, b.tool_use_id, b.is_error !== true);
+        }
         const text = extractPrompt(rec.message);
         if (text) {
           // 新一轮开始：上一轮的最终回复此刻定稿
@@ -227,14 +232,14 @@ export function collect(dirs, range, cutoffHour, opts = {}) {
           s.lastPromptIndex = s.msgIndex;
         }
       } else {
-        for (const a of extractActions(rec.message)) {
-          if (s.actions.length >= MAX_ACTIONS_PER_SESSION) break;
-          const key = `${a.kind}:${a.value}`;
-          if (s.seen.has(key)) continue; // 同一文件被反复编辑只记一次
-          s.seen.add(key);
-          s.actions.push({ ...a, index: s.msgIndex, ts: rec.timestamp });
+        let callingTool = false;
+        for (const b of blocks) {
+          if (b?.type !== 'tool_use') continue;
+          callingTool = true;
+          recordCall(s, extractActions({ content: [b] }), b.id, rec.timestamp, MAX_ACTIONS_PER_SESSION);
         }
-        if (wantReplies) {
+        if (callingTool || rec.message?.stop_reason === 'tool_use') s.pendingReply = null;
+        else if (wantReplies) {
           const reply = extractReply(rec.message);
           // 一轮里可能有好几段 text（"我先看看…" → 工具 → "改好了…"），只留最后一段
           if (reply) s.pendingReply = { index: s.msgIndex, text: reply, ts: rec.timestamp };
@@ -246,6 +251,7 @@ export function collect(dirs, range, cutoffHour, opts = {}) {
   const sessions = [...acc.values()];
   for (const s of sessions) {
     if (wantReplies) flushReply(s, cutoffHour);
+    delete s.pendingTools;
     delete s.pendingReply;
     delete s.lastPromptIndex;
   }

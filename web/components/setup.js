@@ -1,4 +1,5 @@
 /** 首次引导：告诉 MizTrace 去哪里找痕迹、读哪些来源。只在还没配过扫描目录时出现。 */
+import { SessionSources } from './session-sources.js';
 import { FolderPicker } from './folderpicker.js';
 import { t, lang } from '../lib/i18n.js';
 
@@ -7,13 +8,14 @@ const L = (zh, en) => (lang.value === 'en' ? en : zh);
 
 export const SetupPanel = {
   name: 'SetupPanel',
-  components: { FolderPicker },
+  components: { FolderPicker, SessionSources },
   props: { sources: Object, home: String, platform: String },
   emits: ['done', 'skip', 'lang'],
   setup(props, { emit }) {
     const picked = reactive({});
     const extra = ref('');
     const outline = ref(props.sources?.fileScan?.outline !== false);
+    const disabledProviders = ref([...(props.sources?.sessions?.disabledProviders ?? ['pi', 'openclaw'])]);
     const replies = ref(props.sources?.sessions?.replies !== false);
     const browsers = reactive({});
     const shellOn = ref(false);
@@ -45,13 +47,13 @@ export const SetupPanel = {
           common += 1;
         } else picked[c.path] = false;
       }
-      for (const b of props.sources?.browsers ?? []) browsers[b.id] = b.profiles.some((p) => p.readable);
+      for (const b of props.sources?.browsers ?? []) browsers[b.id] = props.sources?.browser?.enabled === true && (!props.sources.browser.only?.length || props.sources.browser.only.includes(b.id)) && b.profiles.some(p => p.readable);
     });
 
     const roots = computed(() => [...Object.entries(picked).filter(([k, v]) => v && !coveredBy(k)).map(([k]) => k), ...extra.value.split('\n').map((s) => s.trim()).filter(Boolean)]);
     const readableBrowsers = computed(() => (props.sources?.browsers ?? []).filter((b) => b.profiles.some((p) => p.readable)));
     const deniedBrowsers = computed(() => (props.sources?.browsers ?? []).filter((b) => !b.profiles.some((p) => p.readable)));
-    const foundProviders = computed(() => (props.sources?.providers ?? []).filter((p) => p.found).map((p) => (p.generic ? `${p.name}${L('（通用格式）', ' (generic)')}` : p.name)));
+    const foundProviders = computed(() => (props.sources?.providers ?? []).filter(p => p.found));
     const supportedCount = computed(() => (props.sources?.providers ?? []).length);
     const anyBrowser = computed(() => Object.values(browsers).some(Boolean));
     const svnCount = computed(() => (props.sources?.svn?.workingCopies ?? []).length);
@@ -78,7 +80,7 @@ export const SetupPanel = {
         emit('done', {
           roots: roots.value,
           fileScan: { enabled: true, outline: outline.value },
-          sessions: { replies: replies.value },
+          sessions: { replies: replies.value, disabledProviders: disabledProviders.value },
           browser: { enabled: only.length > 0, only },
           shell: { enabled: shellOn.value, install: shellOn.value },
           svn: { enabled: svnOn.value, remote: svnRemote.value },
@@ -90,7 +92,7 @@ export const SetupPanel = {
     }
 
     const shellNames = computed(() => (props.sources?.shell?.shells ?? []).map((h) => h.name).join(' / '));
-    return { picked, extra, outline, replies, browsers, shellOn, svnOn, svnRemote, svnCount, svnReady, shellNames, picking, pickedDir, saving, err, roots, readableBrowsers, deniedBrowsers, foundProviders, supportedCount, anyBrowser, short, coveredBy, done, t, L, lang };
+    return { picked, extra, outline, replies, disabledProviders, browsers, shellOn, svnOn, svnRemote, svnCount, svnReady, shellNames, picking, pickedDir, saving, err, roots, readableBrowsers, deniedBrowsers, foundProviders, supportedCount, anyBrowser, short, coveredBy, done, t, L, lang };
   },
   template: `
 <section class="setup" aria-label="setup">
@@ -114,9 +116,9 @@ export const SetupPanel = {
 
     <section class="block">
       <h3>{{ L('读哪些来源', 'Sources to read') }}</h3>
-      <p class="hint" v-if="foundProviders.length">{{ L('找到了 ', 'Found sessions from ') }}{{ foundProviders.join(L('、', ', ')) }}{{ L(' 的会话记录。', '.') }}</p>
+      <session-sources v-if="foundProviders.length" :providers="foundProviders" v-model="disabledProviders"></session-sources>
       <p class="hint" v-else>{{ L('这台电脑上没有找到 AI 编码工具的会话记录（支持 ' + supportedCount + ' 种），日记先靠文件、浏览器与终端。', 'No AI coding tool sessions found on this computer (' + supportedCount + ' tools supported); the diary will rely on files, browser and shell.') }}</p>
-      <label class="toggle"><input type="checkbox" v-model="replies"> <span>{{ L('AI 工具每一轮的最终回复', 'Final reply of each AI turn') }}<small>{{ L('知道它实际做了什么，而不只是你问了什么。只记每轮最后一段的前 300 字。', 'Know what it actually did, not only what you asked. First 300 chars of the last reply per turn.') }}</small></span></label>
+      <label class="toggle"><input type="checkbox" v-model="replies"> <span>{{ L('AI 工具每一轮的最终回复', 'Final reply of each AI turn') }}<small>{{ L('记录每轮最后一段的摘要，便于回看方案与反馈。', 'Keep an excerpt of the last reply for each turn.') }}</small></span></label>
       <label class="toggle"><input type="checkbox" v-model="outline"> <span>{{ L('文档大纲', 'Document outlines') }}<small>{{ L('对比 Word、Markdown 标题、Excel 工作表和 PPT 页标题的变化。Excel 只看表名和文件校验信息，不读取单元格。', 'Compare Word and Markdown headings, Excel sheets and slide titles. Excel uses sheet names and file checksums only, never cell values.') }}</small></span></label>
       <template v-if="readableBrowsers.length">
         <label class="toggle" v-for="b in readableBrowsers" :key="b.id"><input type="checkbox" v-model="browsers[b.id]"> <span>{{ b.name }} {{ L('的浏览记录', 'history') }}<small>{{ L('页面标题、去掉参数的地址、搜索词。登录页与你排除的域名不记。', 'Page titles, URLs without parameters, search terms. Login pages and excluded domains are skipped.') }}</small></span></label>

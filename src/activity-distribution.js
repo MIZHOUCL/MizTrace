@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { matchesExcludeProjects } from './day.js';
 import { getDayState } from './db.js';
 import { evidenceFromNotes } from './facts.js';
-import { isAcknowledgement } from './collect/signals.js';
+import { isAcknowledgement, stripSessionContext } from './collect/signals.js';
 
 /**
  * 活动分布：对已经落库的证据事件做可复现的本地统计。
@@ -101,11 +101,20 @@ function* activityRows(db, { from, to }) {
   // no live native iterator between yields, no year-sized array or result cap.
   const dates = db.prepare('SELECT DISTINCT local_date FROM evidence WHERE local_date BETWEEN ? AND ? ORDER BY local_date').all(from, to);
   const byDate = db.prepare(`SELECT e.local_date, e.project_id, e.source_type, e.source_ref,
-      e.occurred_at, e.path_alias, e.level, e.prompt_ref, substr(e.excerpt, 1, 250) AS excerpt,
+      e.occurred_at, e.path_alias, e.level, e.prompt_ref,
+      CASE WHEN e.source_type = 'session' THEN e.excerpt ELSE substr(e.excerpt, 1, 250) END AS excerpt,
       p.name AS project_name, p.root_path
     FROM evidence e LEFT JOIN projects p ON p.id = e.project_id
     WHERE e.local_date = ? AND e.source_type NOT IN ('note','image')`);
-  for (const { local_date: date } of dates) yield* byDate.all(date);
+  for (const { local_date: date } of dates) {
+    for (const row of byDate.all(date)) {
+      if (row.source_type === 'session' && row.excerpt) {
+        row.excerpt = stripSessionContext(row.excerpt);
+        if (!row.excerpt) continue;
+      }
+      yield row;
+    }
+  }
   for (const { local_date: date } of db.prepare('SELECT local_date FROM day_state WHERE local_date BETWEEN ? AND ?').all(from, to)) {
     const { notes } = getDayState(db, date);
     const images = notes.images.filter((im) => im.entryId || im.forKey);

@@ -1,5 +1,7 @@
 /** 发送前确认与设置两个弹层。 */
 import { num } from '../lib/format.js';
+import { TOKEN } from '../lib/api.js';
+import { SessionSources } from './session-sources.js';
 import { FolderPicker } from './folderpicker.js';
 import { t, lang } from '../lib/i18n.js';
 
@@ -22,6 +24,8 @@ export const PreviewModal = {
   emits: ['close', 'confirm', 'settings', 'template'],
   setup(props, { emit }) {
     const showPayload = ref(false);
+    const enlarged = ref('');
+    const imageSrc = im => '/api/day/image?' + new URLSearchParams({ date: props.preview.localDate, id: im.id, t: TOKEN });
     const template = ref(props.preview.template?.id ?? '');
     watch(
       () => props.preview.template?.id,
@@ -45,14 +49,15 @@ export const PreviewModal = {
       if (props.writing) return t('whyWriting');
       return '';
     });
-    return { showPayload, template, blocked, overLimit, empty, visionMissing, why, num, t, L, confirm: () => emit('confirm', template.value), pick: () => emit('template', template.value) };
+    return { showPayload, enlarged, imageSrc, template, blocked, overLimit, empty, visionMissing, why, num, t, L, confirm: () => emit('confirm', template.value), pick: () => emit('template', template.value) };
   },
   template: `
 <div class="overlay" @click.self="$emit('close')" role="dialog" aria-modal="true" aria-labelledby="pv-title">
   <div class="modal">
     <h2 id="pv-title">{{ t('confirmTitle') }}</h2>
     <p>{{ t('willSend') }} <strong>{{ preview.modules.length }}</strong> {{ t('modulesTo') }} <strong>{{ preview.model || t('yourModel') }}</strong>, {{ t('about') }} {{ num(preview.estTokens) }} tokens.</p>
-    <p class="fine">{{ t('includes') }}: {{ preview.disclosure.includes.join(L('、', ', ')) }}.<br>{{ t('excludes') }}: {{ preview.disclosure.excludes.join(L('、', ', ')) }}.</p>
+    <p class="fine" v-if="preview.disclosure.includes.length">{{ L('本次素材包含', 'Selected material includes ') }}{{ preview.disclosure.includes.join(L('、', ', ')) }}{{ L('。', '.') }}<br>
+      {{ L('不会自动附上', 'The app does not attach ') }}{{ preview.disclosure.excludes.join(L('、', ', ')) }}{{ L('。手记和对话中可能有粘贴的原文，请展开全文核对。', '. Check the full text for anything pasted into notes or conversations.') }}</p>
     <div class="picker" v-if="preview.templates && preview.templates.length">
       <label for="pv-tpl">{{ t('diaryTemplate') }}</label>
       <select id="pv-tpl" v-model="template" @change="pick"><option v-for="t in preview.templates" :key="t.id" :value="t.id">{{ t.name }}</option></select>
@@ -60,6 +65,11 @@ export const PreviewModal = {
     </div>
     <p class="fine" v-if="preview.usage">{{ t('calledToday') }} {{ preview.usage.calls }}<template v-if="preview.dailyLimit">, {{ t('limit') }} {{ preview.dailyLimit }}</template>. <template v-if="preview.hintCount">{{ preview.hintCount }} {{ t('hintCount') }} </template><template v-if="preview.hasStyle">{{ t('hasStyle') }} </template><template v-if="preview.imageCount">{{ t('imgCount') }} {{ preview.imageCount }} {{ t('imgs') }}, {{ preview.vision ? t('imgSend') : t('imgNameOnly') }}.</template></p>
     <p class="fine" v-if="preview.hintImages && preview.hintImages.length && preview.vision">{{ t('hintImgs') }} {{ preview.hintImages.join(L('、', ', ')) }}</p>
+    <div v-if="preview.attachments?.length" class="preview-images">
+      <button type="button" v-for="im in preview.attachments" :key="im.id" :aria-expanded="enlarged === im.id" :title="L('点击放大或收起', 'Click to expand or collapse')" @click="enlarged = enlarged === im.id ? '' : im.id">
+        <img :src="imageSrc(im)" :alt="im.name"><span>{{ im.ref }} · {{ im.name }}</span>
+      </button>
+    </div>
 
     <div class="notice bad" v-if="preview.secretHits.length">
       {{ t('secretsFound') }}<strong>{{ t('blocked') }}</strong>: {{ preview.secretHits.map(h => h.kind + ' (' + h.module + ')').join(', ') }}. {{ t('secretsHow') }}
@@ -88,7 +98,7 @@ export const PreviewModal = {
 
 export const SettingsModal = {
   name: 'SettingsModal',
-  components: { FolderPicker },
+  components: { FolderPicker, SessionSources },
   props: { config: Object, sources: Object, sourcesLoading: Boolean, sourcesError: String, home: String, platform: String, configPath: String, testing: Boolean, testResult: Object, saving: Boolean },
   emits: ['close', 'save', 'test', 'install-shell', 'refresh-sources'],
   setup(props, { emit }) {
@@ -153,6 +163,7 @@ export const SettingsModal = {
       files: c.fileScan?.enabled !== false,
       outline: c.fileScan?.outline !== false,
       replies: c.sessions?.replies !== false,
+      disabledProviders: [...(c.sessions?.disabledProviders ?? ['pi', 'openclaw'])],
       browserOn: c.browser?.enabled === true,
       browserOnly: Object.fromEntries((props.sources?.browsers ?? []).map((b) => [b.id, !c.browser?.only?.length || c.browser.only.includes(b.id)])),
       excludeDomains: (c.browser?.excludeDomains || []).join('\n'),
@@ -199,7 +210,7 @@ export const SettingsModal = {
         excludeProjects: f.excludeProjects,
         authorFilter: f.authorFilter,
         fileScan: { enabled: f.files, outline: f.outline },
-        sessions: { replies: f.replies },
+        sessions: { replies: f.replies, disabledProviders: f.disabledProviders },
         browser: { enabled: f.browserOn, only: props.sources?.browsers ? only : (c.browser?.only ?? []), excludeDomains: f.excludeDomains },
         shell: { enabled: f.shellOn },
         svn: { enabled: f.svnOn, remote: f.svnRemote },
@@ -226,7 +237,8 @@ export const SettingsModal = {
       <div class="toggles">
         <label class="toggle"><input type="checkbox" v-model="f.files"> <span>{{ L('文件改动', 'File changes') }}<small>{{ L('只记路径、时间、大小。', 'Only path, time and size.') }}</small></span></label>
         <label class="toggle"><input type="checkbox" v-model="f.outline" :disabled="!f.files"> <span>{{ L('文档大纲', 'Document outlines') }}<small>{{ L('对比 Word、Markdown 标题、Excel 工作表和 PPT 页标题的变化。Excel 只看表名和文件校验信息，不读取单元格。', 'Compare Word and Markdown headings, Excel sheets and slide titles. Excel uses sheet names and file checksums only, never cell values.') }}</small></span></label>
-        <label class="toggle"><input type="checkbox" v-model="f.replies"> <span>{{ L('AI 工具的最终回复', 'Final replies of AI tools') }}<small>{{ providers.filter(p => p.found).map(p => p.generic ? p.name + L('（通用格式）', ' (generic)') : p.name).join(L('、', ', ')) || L('这台电脑上没找到 AI 编码工具的会话', 'No AI coding tool sessions found on this computer') }}. {{ L('每轮最后一段的前 300 字。', 'First 300 chars of the last reply of each turn.') }}</small></span></label>
+        <session-sources :providers="providers" v-model="f.disabledProviders"></session-sources>
+        <label class="toggle"><input type="checkbox" v-model="f.replies"> <span>{{ L('AI 工具的最终回复', 'Final replies of AI tools') }}<small>{{ L('仅保留所选工具每轮的最后一段摘要。', 'Keep an excerpt of each final reply from the selected tools.') }}</small></span></label>
         <label class="toggle"><input type="checkbox" v-model="f.browserOn" :disabled="!readableBrowsers.length"> <span>{{ L('浏览记录', 'Browser history') }}<small v-if="readableBrowsers.length">{{ L('页面标题、去掉参数的地址、搜索词。', 'Page titles, URLs without parameters, search terms.') }}</small><small v-else>{{ L('没有检测到能读的浏览器。', 'No readable browser detected.') }}</small></span></label>
         <div class="indent" v-if="f.browserOn">
           <label class="toggle inline" v-for="b in readableBrowsers" :key="b.id"><input type="checkbox" v-model="f.browserOnly[b.id]"> <span>{{ b.name }}</span></label>

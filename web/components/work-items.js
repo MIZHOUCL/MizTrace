@@ -25,7 +25,6 @@ export const WorkItems = {
   setup(props, { emit }) {
     const data = ref({ candidates: [], items: [], events: [] }), busy = ref(false), error = ref(''), message = ref('');
     const end = ref(props.today), days = ref(7), project = ref(''), query = ref(''), tab = ref('candidates');
-    const from = computed(() => shiftIso(end.value || props.today, 1 - days.value));
     const selected = ref(null), draft = ref(null), before = ref(''), picking = ref(false), portfolio = ref(false);
     const pickQuery = ref(''), pickType = ref(''), limit = ref(25), history = ref(null), listLimit = ref(40);
     const dirty = computed(() => draft.value && JSON.stringify(draft.value) !== before.value);
@@ -36,6 +35,7 @@ export const WorkItems = {
       return map;
     });
     const currentProjects = computed(() => new Set(data.value.events.filter((e) => e.inRange).map((e) => e.projectId)));
+    const draftProjects = computed(() => new Set([draft.value?.projectId, ...currentProjects.value].filter(Boolean)));
     const list = (key) => data.value[key].filter((i) => (!project.value || project.value === i.projectId) &&
       (!clean(query.value) || [i.title, i.projectName, i.contribution, i.outcome, i.next, i.verification].some((s) => matches(s, query.value)) ||
         i.refs.some((r) => matches(events.value.get(r.id)?.excerpt, query.value))));
@@ -66,12 +66,15 @@ export const WorkItems = {
     function newItem() {
       if (!allowed()) return;
       const id = currentProjects.value.has(project.value) ? project.value : currentProjects.value.values().next().value;
-      install({ projectId: id, refs: [], manual: true }); picking.value = true;
+      install({ projectId: id, projectName: projects.value.get(id), refs: [], manual: true }); picking.value = true;
     }
-    function resetProject() { draft.value.refs = []; pickQuery.value = ''; pickType.value = ''; picking.value = true; }
+    function resetProject() {
+      draft.value.projectName = projects.value.get(draft.value.projectId);
+      draft.value.refs = []; pickQuery.value = ''; pickType.value = ''; picking.value = true;
+    }
     watch([query, project], () => {
       listLimit.value = 40;
-      if (dirty.value || busy.value) return;
+      if (dirty.value || busy.value || draft.value?.manual || picking.value) return;
       if (!visible.value.length && (saved.value.length || candidates.value.length)) tab.value = saved.value.length ? 'items' : 'candidates';
       if (!visible.value.includes(selected.value)) install(visible.value[0]);
     });
@@ -113,7 +116,7 @@ export const WorkItems = {
     function combine(event) {
       const target = targets.value.find((i) => i.id === event.target.value);
       event.target.value = '';
-      if (!target || busy.value) return;
+      if (!target || busy.value || hasIssues.value) return;
       const extra = draft.value.refs.filter((r) => !target.refs.some((own) => own.id === r.id));
       if (target.refs.length + extra.length > 100) {
         error.value = L('合并后会超过 100 条记录，请先移除不需要的记录。','Remove some records first. Each item can hold 100.'); return;
@@ -131,17 +134,50 @@ export const WorkItems = {
     }
     function journal(day) { emit('open-date', day.date, { eventIds: day.ids, title: draft.value.title || L('事项记录', 'Work item') }); }
     let seq = 0;
-    async function load(id = selected.value?.id, notice = '') {
+    async function load(id = selected.value?.id, notice = '', range = {}) {
       const n = ++seq;
       busy.value = true; error.value = '';
-      if (!end.value) end.value = props.today;
+      const to = range.to || end.value || props.today, count = range.days || days.value;
+      const from = shiftIso(to, 1 - count);
+      const keep = range.keep && (dirty.value || draft.value?.manual || picking.value);
+      const previous = events.value;
       try {
-        const params = new URLSearchParams({ from: from.value, to: end.value });
-        const next = await api('GET', '/api/work-items?' + params);
+        const refs = keep ? [...new Map([...draft.value.refs, ...selected.value.refs].map(({ id, date }) =>
+          [id, { id, date: previous.get(id)?.date || date }])).values()] : [];
+        const next = refs.length ? await api('POST', '/api/work-items/query', { from, to, refs })
+          : await api('GET', '/api/work-items?' + new URLSearchParams({ from, to }));
         if (n !== seq) return;
+        days.value = count; end.value = next.to;
+        listLimit.value = 40; limit.value = 25;
         data.value = next;
         if (!projects.value.has(project.value)) project.value = '';
         const target = id && next.items.find((i) => i.id === id);
+        if (keep) {
+          // 范围变化不替用户保存或替换草稿。来源变化必须重新核对，不能静默采用新指纹。
+          expanded.value.clear();
+          const recheck = item => {
+            item.refs = item.refs.map(r => {
+              const current = events.value.get(r.id), old = previous.get(r.id);
+              if (!current || (current.projectId !== item.projectId && current.sourceType !== 'note')) {
+                return { ...r, date: r.date || old?.date, issue: 'missing' };
+              }
+              if (r.issue === 'missing' || old?.stamp !== current.stamp) return { ...r, issue: 'changed' };
+              return r;
+            });
+            item.suggestions = target?.suggestions || [];
+            if (item.id && (item.refs.some(r => r.issue) || target?.stale || target?.version !== item.version)) {
+              item.reviewed = false;
+              item.stale = true;
+            }
+            return item;
+          };
+          selected.value = recheck(JSON.parse(before.value));
+          before.value = JSON.stringify(selected.value);
+          recheck(draft.value);
+          if (!sourceTypes.value.includes(pickType.value)) pickType.value = '';
+          message.value = '';
+          return;
+        }
         if (target) tab.value = 'items';
         if (!visible.value.length) tab.value = saved.value.length ? 'items' : 'candidates';
         install(visible.value.find((i) => i.id && i.id === id) || visible.value[0]);
@@ -149,7 +185,16 @@ export const WorkItems = {
       } catch (e) { if (n === seq) error.value = e.message; }
       finally { if (n === seq) busy.value = false; }
     }
-    function refresh() { if (allowed()) load(); }
+    async function refresh(range = {}) {
+      if (!busy.value) await load(selected.value?.id, '', { ...range, keep: true });
+    }
+    async function changeRange(control, field) {
+      const value = control.value;
+      if (field === 'days') await refresh({ days: Number(value) });
+      else if (value && value <= props.today && control.validity.valid) await refresh({ to: value });
+      // 请求失败或日期无效时，让控件与仍在显示的记录一致。
+      control.value = field === 'days' ? days.value : end.value;
+    }
     watch(() => props.active, (active) => { if (active && !dirty.value && !busy.value) load(); }, { immediate: true });
     watch(() => props.config, () => { if (!dirty.value && props.active) load(); });
     function warn(event) { if (dirty.value || busy.value) event.preventDefault(); }
@@ -189,7 +234,7 @@ export const WorkItems = {
         if (selected.value?.id === id && selected.value.version === version) history.value = result.versions;
       } catch (e) { error.value = e.message; }
     }
-    return { L, sourceName, statusName, projectName, reasonName, keyOf, data, end, days, from, busy, error, message,
+    return { L, sourceName, statusName, projectName, reasonName, keyOf, data, end, days, changeRange, draftProjects, busy, error, message,
       query, project, projects, tab, visible, candidates, saved, draft, selected, dirty, hasIssues, eligible, ready, time, timeline,
       events, expanded, expand, picking, pickQuery, pickType, currentProjects, sourceTypes, suggestions, options, limit, listLimit, history, portfolio,
       select, show, newItem, install, resetProject, add, remove, combine, targets, save, erase, versions, refresh, journal, rangeLabel, sourceCount };
@@ -209,11 +254,11 @@ export const WorkItems = {
     <work-experience v-if="portfolio" :items="data.items" :selected="dirty ? null : selected" @back="portfolio=false"></work-experience>
     <template v-else>
       <div class="activity-filters">
-        <label>{{ L('查找记录','Scan records') }}<select v-model.number="days" :disabled="busy || dirty" @change="refresh"><option :value="1">{{ L('当天','One day') }}</option><option :value="7">{{ L('近 7 天','7 days') }}</option><option :value="30">{{ L('近 30 天','30 days') }}</option></select></label>
-        <label>{{ L('截至','Through') }}<input type="date" v-model="end" :max="today" :disabled="busy || dirty" @change="refresh"></label>
+        <label>{{ L('查找记录','Scan records') }}<select :value="days" :disabled="busy" @change="changeRange($event.target,'days')"><option :value="1">{{ L('当天','One day') }}</option><option :value="7">{{ L('近 7 天','7 days') }}</option><option :value="30">{{ L('近 30 天','30 days') }}</option></select></label>
+        <label>{{ L('截至','Through') }}<input type="date" :value="end" :max="today" :disabled="busy" @change="changeRange($event.target,'to')"></label>
         <label>{{ L('项目','Project') }}<select v-model="project" :disabled="busy"><option value="">{{ L('全部项目','All projects') }}</option><option v-for="[id,name] in projects" :key="id" :value="id">{{ name }}</option></select></label>
         <label class="work-search">{{ L('搜索','Search') }}<input type="search" v-model="query" :placeholder="L('事项、文件名、工单号…','Title, file, ticket…')"></label>
-        <button class="btn" @click="refresh" :disabled="busy">{{ busy ? L('读取中…','Loading…') : L('刷新关联','Refresh') }}</button>
+        <button class="btn" @click="refresh()" :disabled="busy">{{ busy ? L('读取中…','Loading…') : L('刷新关联','Refresh') }}</button>
       </div>
       <p v-if="error" class="activity-notice" role="alert">{{ error }}</p>
       <p v-if="message && !dirty" class="work-success" role="status">{{ message }}</p>
@@ -224,7 +269,7 @@ export const WorkItems = {
           <div class="seg"><button :class="{on:tab==='candidates'}" @click="show('candidates')">{{ L('发现','Discover') }} {{ candidates.length }}</button><button :class="{on:tab==='items'}" @click="show('items')">{{ L('我的事项','My work') }} {{ saved.length }}</button></div>
           <p>{{ tab==='items' ? L('已保存的事项跨日期保留。','Saved work stays across dates.') : L('本机关联建议 · 选一件核对','Local suggestions · select to review') }}</p>
           <div class="work-cards">
-            <button v-for="item in visible.slice(0,listLimit)" :key="keyOf(item)" class="work-card" :class="{chosen:selected===item}" @click="select(item)">
+            <button v-for="item in visible.slice(0,listLimit)" :key="keyOf(item)" class="work-card" :class="{chosen:selected && keyOf(selected)===keyOf(item)}" @click="select(item)">
               <small>{{ projectName(item) }} <b v-if="item.stale" class="work-warn">{{ L('待复核','Recheck') }}</b><b v-else-if="item.suggestions?.length">＋{{ item.suggestions.length }} {{ L('新记录','new') }}</b><b v-else-if="item.reviewed">✓ {{ L('已核实','Verified') }}</b><b v-else-if="item.id">{{ statusName(item.status) }}</b></small>
               <strong><highlight :text="item.title" :query="query"/></strong>
               <span>{{ rangeLabel(item) }}</span>
@@ -236,13 +281,13 @@ export const WorkItems = {
           <p v-if="!visible.length">{{ tab==='items' ? L('这里还没有匹配的事项。','No matching items yet.') : L('当前没有匹配的建议。','No matching suggestions.') }}</p>
         </list-pane>
 
-        <section class="work-detail" v-if="draft">
+        <section class="work-detail" v-if="draft" :inert="busy">
           <div class="work-meta">
-            <select v-if="draft.manual" v-model="draft.projectId" @change="resetProject" :aria-label="L('所属项目','Item project')"><option v-for="id in currentProjects" :key="id" :value="id">{{ projects.get(id) }}</option></select>
+            <select v-if="draft.manual" v-model="draft.projectId" @change="resetProject" :aria-label="L('所属项目','Item project')"><option v-for="id in draftProjects" :key="id" :value="id">{{ projects.get(id) || draft.projectName }}</option></select>
             <strong v-else>{{ projectName(draft) }}</strong>
             <small v-if="draft.id">v{{ draft.version }} · {{ dirty || draft.stale ? L('待复核','Recheck') : draft.reviewed ? L('已核实','Verified') : L('未核实','Not verified') }}</small>
             <small v-else>{{ draft.manual ? L('手动新建','New') : L('建议关联 · 尚未保存','Suggested · not saved') }}</small>
-            <select v-if="!draft.id && !draft.manual && targets.length" value="" :aria-label="L('并入已有事项','Add to saved item')" :disabled="!draft.refs.length" @change="combine">
+            <select v-if="!draft.id && !draft.manual && targets.length" value="" :aria-label="L('并入已有事项','Add to saved item')" :disabled="!draft.refs.length || hasIssues" @change="combine">
               <option value="" disabled>{{ L('并入已有事项…','Add to saved item…') }}</option><option v-for="item in targets" :key="item.id" :value="item.id">{{ item.title }}</option>
             </select>
             <button v-if="draft.id" class="btn small quiet" @click="versions">{{ L('版本记录','Versions') }}</button>
@@ -266,11 +311,14 @@ export const WorkItems = {
           <div v-if="picking" class="work-picker">
             <div class="activity-actions"><input type="search" :aria-label="L('查找可加入的记录','Find records')" v-model="pickQuery" :placeholder="L('文件、对话、手记或日期…','File, prompt, note, date…')">
               <select v-model="pickType" :aria-label="L('记录来源','Record source')"><option value="">{{ L('全部来源','All sources') }}</option><option v-for="s in sourceTypes" :key="s" :value="s">{{ sourceName(s) }}</option></select></div>
-            <small>{{ from }} – {{ end }} · {{ L('本项目记录和手记','Project records and notes') }}</small>
+            <small>{{ data.from }} – {{ data.to }} · {{ L('本项目记录和手记。切换日期会保留已选记录。','Project records and notes. Selected records stay when dates change.') }}</small>
             <div class="work-pick-list">
               <div v-for="event in options.slice(0,limit)" :key="event.id" class="work-option"><span><small>{{ event.date }} · {{ time(event) }} · {{ sourceName(event.sourceType) }}</small><highlight :text="event.excerpt" :query="pickQuery"/></span><button class="btn small" :disabled="draft.refs.length>=100" @click="add(event.id)">{{ L('加入','Add') }}</button></div>
               <button v-if="limit<options.length" class="btn small" @click="limit+=25">{{ L('查看更多','More') }}</button>
-              <p v-if="!options.length">{{ L('没有其他匹配的记录。','No more matches.') }}</p>
+              <p v-if="!options.length" role="status">{{ L('这段时间没有其他匹配的记录。','No more matches in this date range.') }}
+                <button v-if="days < 30" class="btn small" :disabled="busy" @click="refresh({days:30})">{{ L('扩大到近 30 天','Search 30 days') }}</button>
+                <span v-else>{{ L('调整上方的「截至」日期可以查找更早的记录。','Change the Through date above to look further back.') }}</span>
+              </p>
             </div>
           </div>
           <div class="work-timeline">

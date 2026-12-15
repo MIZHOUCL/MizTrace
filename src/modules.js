@@ -17,6 +17,7 @@
  *   web                                     —— 浏览过的页面（自成「网页浏览」项目，按更短的间隔切段）
  */
 import path from 'node:path';
+import { actionLabel } from './collect/providers/tool-status.js';
 import { sourceId, commitScope } from './facts.js';
 import { isAcknowledgement } from './collect/signals.js';
 import { extensionOf } from './collect/files.js';
@@ -115,7 +116,7 @@ export function timelineOf(project, input) {
       items.push({
         ts: a.ts,
         kind: a.kind === 'file' ? 'action-file' : a.kind === 'search' ? 'action-search' : 'action-command',
-        label: a.value,
+        label: actionLabel(a),
         sourceId: sourceId('session-action', `${s.sessionId}#${a.index}:${a.kind}:${a.value}`),
         provider: s.providerId,
       });

@@ -8,6 +8,7 @@ import { validateJournalDate } from './journal-library.js';
 import { journalError } from './journal-files.js';
 import { redactPII, scrubSecrets } from './ai/redact.js';
 import { workGroups } from './work-links.js';
+import { stripSessionContext } from './collect/signals.js';
 
 const MAX_EVENTS = 5000;
 const MAX_REFS = 100;
@@ -66,6 +67,10 @@ function loadRecords(db, project, refs, range) {
     const rows = [...evidenceFromNotes({ entries }, date), ...query.all(date)];
     for (const row of rows) {
       if (!Number.isFinite(Date.parse(row.occurred_at))) continue;
+      if (row.source_type === 'session' && row.excerpt) {
+        row.excerpt = stripSessionContext(row.excerpt);
+        if (!row.excerpt) continue;
+      }
       const projectName = project(row.project_id || 'unknown');
       if (!projectName || ((!inRange || count >= MAX_EVENTS) && !wanted.has(eventId(row)))) {
         if (inRange && projectName) truncated = true;
@@ -108,9 +113,15 @@ function checkedItem(item, records) {
   return { ...item, refs, stale, reviewed: item.reviewed && !stale };
 }
 
-export function workBoard(db, opts = {}) {
+export function workBoard(db, opts = {}, draftRefs = []) {
   const range = normalizeRange(opts.from, opts.to, opts.today);
   if (Date.parse(range.to) - Date.parse(range.from) > 30 * 86_400_000) throw journalError('一次最多关联 31 天的记录');
+  // 编辑中切换日期时，原始选择（供还原）和当前草稿各至多 100 条。
+  if (!Array.isArray(draftRefs) || draftRefs.length > 2 * MAX_REFS) throw journalError('事项记录数量无效');
+  const pinned = draftRefs.map((ref) => {
+    if (typeof ref?.id !== 'string' || !ID.test(ref.id)) throw journalError('事项记录无效');
+    return { id: ref.id, date: validateJournalDate(ref.date) };
+  });
   const project = projectFilter(db, opts.excludeProjects);
   const saved = db.prepare(latestSql).all().map((row) => unpack(row, project)).filter(Boolean);
   const { records, truncated } = loadRecords(db, project, saved.flatMap((item) => item.refs), range);
@@ -139,6 +150,11 @@ export function workBoard(db, opts = {}) {
       const reason = reasons.get(ref.id);
       if (reason && own.has(reason.related)) ref.reason = reason;
     }
+  }
+  // 只补回当前范围之外的草稿来源，不参与发现、建议和可选记录，仍遵守删除和排除规则。
+  const missing = pinned.filter(r => !records.has(r.id));
+  if (missing.length) {
+    for (const [id, entry] of loadRecords(db, project, missing).records) records.set(id, entry);
   }
   const events = [...records.values()].map((r) => r.event).sort(byTime);
   return { ...range, items, candidates: candidates.reverse(), events, truncated, timeZone: opts.timeZone || 'UTC' };

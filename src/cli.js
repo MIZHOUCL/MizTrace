@@ -9,7 +9,7 @@ import { detectBrowsers } from './collect/browser.js';
 import { detectShell, installShellHook, shellLogPath } from './collect/shell.js';
 import { findWorkingCopies, svnAvailable } from './collect/svn.js';
 import { pickTemplate, templatesOf } from './ai/templates.js';
-import { detectProviders } from './collect/sessions.js';
+import { detectProviders, enabledSessionDirs } from './collect/sessions.js';
 import { candidateRoots } from './setup.js';
 import { dayRange, multiDayRange, datesIn, todayLocalDate, applyTimeZone, utcOffsetLabel, hhmm } from './time.js';
 import { openDb, setDraft, logAiRun, aiUsageToday } from './db.js';
@@ -270,13 +270,13 @@ async function runWrite(cfg, range, flags) {
         secretHits: prompt.secretHits,
         aiConfigured: problems.length === 0,
         aiProblems: problems,
-        disclosure: disclosure(cfg),
+        disclosure: disclosure(cfg, prompt),
       };
       if (flags.json) process.stdout.write(`${JSON.stringify({ ...out, system: prompt.system, user: prompt.user }, null, 2)}\n`);
       else {
-        const d = disclosure(cfg);
+        const d = out.disclosure;
         process.stdout.write(`将发送 ${selected.length} 个模块，约 ${prompt.estTokens} tokens（${prompt.user.length} 字符），模板「${template.name}」。\n`);
-        process.stdout.write(`包含：${d.includes.join('、')}。不含：${d.excludes.join('、')}。\n`);
+        if (d.includes.length) process.stdout.write(`本次素材包含${d.includes.join('、')}。不会自动附上${d.excludes.join('、')}。请核对下方全文和所选图片。\n`);
         if (prompt.hintCount) process.stdout.write(`其中 ${prompt.hintCount} 个模块带你在网页里写的补充说明。\n`);
         if (prompt.secretHits.length) process.stdout.write(`⚠ 检测到疑似密钥，正式发送会被熔断：${prompt.secretHits.map((h) => `${h.kind}@${h.module}`).join('、')}\n`);
         process.stdout.write(`\n===== system =====\n${prompt.system}\n\n===== user =====\n${prompt.user}\n`);
@@ -298,7 +298,9 @@ async function runWrite(cfg, range, flags) {
     }
     let res;
     try {
-      res = await writeWithAI(cfg, { localDate: range.localDate, modules: selected, hints: day.dayState.hints, template, images: day.dayState.notes.images });
+      res = await writeWithAI(cfg, { localDate: range.localDate, modules: selected, hints: day.dayState.hints, template, images: day.dayState.notes.images }, {
+        validateFacts: facts => validateReferences(db, facts, datesIn(range, cfg.cutoffHour)),
+      });
     } catch (err) {
       const r = err.result ?? {};
       logAiRun(db, { localDate: range.localDate, protocol: r.protocol ?? cfg.ai.protocol, model: r.model ?? cfg.ai.model, inputTokens: r.usage?.input, outputTokens: r.usage?.output, latencyMs: r.latencyMs, ok: false, error: err.message });
@@ -311,13 +313,13 @@ async function runWrite(cfg, range, flags) {
       saveConfig(cfg);
     }
     res.journal.excludedCount = day.modules.length - selected.length;
-    const { downgraded } = validateReferences(db, allFacts(res.journal), datesIn(range, cfg.cutoffHour));
+    const downgraded = res.omitted;
     const markdown = renderJournalMarkdown(res.journal, { localDate: range.localDate, evidenceIndex: day.evidenceIndex, footer: footer(cfg), source: 'ai' });
     if (!flags['dry-run']) setDraft(db, range.localDate, markdown, { source: 'ai', usage: res.result.usage, model: res.result.model });
     if (flags.json) process.stdout.write(`${JSON.stringify({ markdown, usage: res.result.usage, model: res.result.model, downgraded }, null, 2)}\n`);
     else {
       process.stdout.write(`${markdown}\n`);
-      process.stderr.write(`模型 ${res.result.model}｜输入 ${res.result.usage.input} / 输出 ${res.result.usage.output} tokens｜${res.result.latencyMs} ms${res.result.retriedWith ? `｜第一次输出预算不够，已按 ${res.result.retriedWith} 重试成功，并把 ai.maxTokens 改成了这个数` : ''}${downgraded ? `｜${downgraded} 条引用无效已降级` : ''}\n`);
+      process.stderr.write(`模型 ${res.result.model}｜输入 ${res.result.usage.input} / 输出 ${res.result.usage.output} tokens｜${res.result.latencyMs} ms${res.result.retriedWith ? `｜第一次输出预算不够，已按 ${res.result.retriedWith} 重试成功，并把 ai.maxTokens 改成了这个数` : ''}${downgraded ? `｜${downgraded} 条缺少有效来源，已略过` : ''}\n`);
     }
     return 0;
   } finally {
@@ -396,7 +398,7 @@ function where() {
 function sources(cfg, flags) {
   const providers = detectProviders(cfg.sessionDirs, cfg.roots);
   const browsers = detectBrowsers();
-  const candidates = candidateRoots({ sessionDirs: cfg.sessionDirs, cwd: process.cwd(), roots: cfg.rootsConfigured ? cfg.roots : [] });
+  const candidates = candidateRoots({ sessionDirs: enabledSessionDirs(cfg), cwd: process.cwd(), roots: cfg.rootsConfigured ? cfg.roots : [] });
   const shell = detectShell(cfg);
   // SVN 工作副本的发现是纯文件系统遍历，不需要 svn 命令，所以没装 svn 也能告诉用户「你这儿有工作副本」
   const svnState = cfg.svn?.enabled ? (cfg.svn?.remote === false ? '已开启（只读本地改动，不联网）' : '已开启（svn log 会访问版本库服务器）') : '未开启';
@@ -434,7 +436,7 @@ function sources(cfg, flags) {
   for (const c of candidates.slice(0, 8)) lines.push(`  ${c.path}  —— ${c.reason}`);
   lines.push('', `文档大纲：${cfg.fileScan?.outline !== false ? '开' : '关'}｜助手回复：${cfg.sessions?.replies !== false ? '开' : '关'}`);
   const d = disclosure(cfg);
-  lines.push(`生成日记时发给模型的：${d.includes.join('、')}。不发：${d.excludes.join('、')}。`);
+  lines.push(`日记素材可能包含${d.includes.join('、')}。不会自动附上${d.excludes.join('、')}。可用 write --preview 核对。`);
   process.stdout.write(`${lines.join('\n')}\n`);
   return 0;
 }

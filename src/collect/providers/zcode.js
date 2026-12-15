@@ -8,11 +8,11 @@
  * 会话目录：日志里没有 cwd，归到「.」由归因规则处理。
  */
 import fs from 'node:fs';
+import { stripSessionContext } from '../signals.js';
 import path from 'node:path';
 import { newSession, pushPrompt, pushReply, pushAction, finish, toIso, walkFiles, touchedSince } from './common.js';
 
 export const id = 'zcode';
-const NOISE = ['<system-reminder>', '<environment_context>', '<user_instructions>'];
 
 export function detect(dirs) {
   return dirs.some((d) => fs.existsSync(path.join(d, 'cli', 'rollout')));
@@ -23,8 +23,8 @@ function lastUserText(messages) {
     const m = messages[i];
     if (m?.role !== 'user') continue;
     const c = typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
-    const t = c.trim();
-    if (!t || NOISE.some((n) => t.startsWith(n))) continue;
+    const t = stripSessionContext(c);
+    if (!t) continue;
     return t;
   }
   return null;

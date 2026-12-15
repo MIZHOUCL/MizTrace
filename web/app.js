@@ -251,13 +251,14 @@ createApp({
       }
     }
     async function confirmWrite(templateId) {
-      const requestedDate = date.value;
+      if (!preview.value || previewing.value || writing.value) return;
+      const { token, localDate: requestedDate } = preview.value;
       preview.value = null;
       writing.value = true;
       error.value = '';
-      showToast(t('sentToModel'));
+      showToast(t('preparingDiary'));
       try {
-        const r = await api('POST', '/api/write', { date: requestedDate, template: templateId, lang: lang.value });
+        const r = await api('POST', '/api/write', { token, date: requestedDate, template: templateId, lang: lang.value });
         if (date.value !== requestedDate) return;
         if (r.blocked) {
           error.value = r.error;
@@ -593,7 +594,7 @@ createApp({
   </div>
   </div>
 
-  <preview-modal v-if="preview" :preview="preview" :writing="writing" @close="preview=null" @confirm="confirmWrite" @template="openPreview" @settings="preview=null; openSettings()"></preview-modal>
+  <preview-modal v-if="preview" :preview="preview" :writing="writing || previewing" @close="preview=null" @confirm="confirmWrite" @template="openPreview" @settings="preview=null; openSettings()"></preview-modal>
   <settings-modal v-if="showSettings" :config="state.config" :sources="sources" :sources-loading="sourcesLoading" :sources-error="sourcesError" :home="state.home" :platform="state.platform" :config-path="state.configPath" :testing="testing" :test-result="testResult" :saving="saving" @close="showSettings=false" @save="saveSettings" @test="testAi" @install-shell="installShell" @refresh-sources="loadSources(true)"></settings-modal>
 
   <div class="toast" v-if="toast" role="status">{{ toast.text }} <button v-if="toast.undo" @click="toast.undo()">{{ t('undo') }}</button></div>

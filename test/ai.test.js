@@ -278,6 +278,31 @@ test('writeWithAI 端到端（假服务）：返回带引用的日记结构', as
   assert.ok(!JSON.stringify(srv.seen[0].body).includes('/x/'), '完整路径不进 prompt，只有文件名');
 });
 
+test('日记的百分比、数量和单位须有本段引用支撑，保留真实时间和中英数量变体', async () => {
+  const output = { overview: [
+    { text: '核对了 3 种续借情况。', refs: ['e1'] },
+    { text: '通过率提升了 30%。', refs: ['e1'] },
+    { text: '复测耗时 3 小时。', refs: ['e1'] },
+    { text: '08:30 又做了一次复查。', refs: ['e1'] },
+  ], entries: [
+    { topic: '提升 30%', text: '修订了续借提醒。', refs: ['e1'] },
+    { topic: '导出', text: 'Export time fell by 30 percent.', refs: ['e2'] },
+    { topic: '导出', text: 'Export time fell by 40%.', refs: ['e2'] },
+    { topic: '导出', text: '导出耗时减少了百分之三十。', refs: ['e2'] },
+    { topic: '复测', text: '有 5 个用例通过。', refs: ['e1'] },
+    { topic: '复测', text: '下一个要复查的是续借。', refs: ['e1'] },
+  ] };
+  const fake = fakeFetch(() => ({ json: { choices: [{ message: { content: JSON.stringify(output) } }] } }));
+  const modules = [{ ...MODS[0], items: [
+    { kind: 'note', ts: '2026-09-07T08:30:00Z', sourceId: 'note:1', label: '复查了三种续借情况。' },
+    { kind: 'note', ts: '2026-09-07T12:00:00Z', sourceId: 'note:2', label: 'Export time fell by 30%.' },
+  ] }];
+  const r = await writeWithAI({ ai: { baseUrl: 'https://example.invalid/v1', apiKey: KEY, model: 'demo' } }, { localDate: '2026-09-07', modules }, fake);
+  assert.equal(r.omitted, 5);
+  assert.deepEqual(r.journal.overview.map(f => f.text), [output.overview[0].text, output.overview[3].text]);
+  assert.deepEqual(r.journal.sections.map(s => s.facts[0].text), [output.entries[1].text, output.entries[3].text, output.entries[5].text]);
+});
+
 test('受管设备：managedDevice=true 时 writeWithAI 直接拒绝，fetch 不会被调用', async () => {
   let called = false;
   await assert.rejects(
@@ -304,7 +329,7 @@ test('buildPrompt：模块用了哪个 AI 工具写进 prompt，没有的不写'
 test('buildPrompt：模块的写法要求与整篇写作要求进 prompt，且同样过密钥熔断', () => {
   const p = buildPrompt({ localDate: '2026-09-07', modules: MODS, hints: { 'erp@2026-09-07T08': '只写结论，\n两句话', 'other@x': '不该出现' }, style: '口语一点' });
   assert.match(p.user, /整篇写作要求：口语一点/);
-  assert.match(p.user, /## 模块 erp@2026-09-07T08\n标题：[^\n]+\n范围：[^\n]+\n用户对这段的补充说明（亲手写的，最可信，优先于下面的证据）：只写结论， 两句话\n\[e1\]/, '补充说明紧跟在范围之后、证据之前，标明是用户亲手写的，换行压成一行');
+  assert.match(p.user, /## 模块 erp@2026-09-07T08\n标题：[^\n]+\n范围：[^\n]+\n\[e1\] 用户对这段的补充说明（亲手写的，最可信，优先于下面的证据）：只写结论， 两句话\n\[e2\]/, '补充说明紧跟在范围之后、证据之前，标明是用户亲手写的，换行压成一行');
   assert.ok(!p.user.includes('不该出现'), '不在今天模块里的要求不发');
   assert.equal(p.hintCount, 1);
   assert.match(p.system, /补充说明/);

@@ -15,7 +15,8 @@
  * 助手消息带 phase：commentary 是过程说明，final_answer 是这一轮的最终回复（ADR-022 记的就是它）。
  */
 import fs from 'node:fs';
-import { keepPrompt } from '../signals.js';
+import { finishCall, recordCall, safeCommand } from './tool-status.js';
+import { excerptEnds, keepPrompt, stripSessionContext } from '../signals.js';
 import path from 'node:path';
 import { inRange, localDateOf } from '../../time.js';
 import { cleanReply, MAX_REPLY_CHARS } from './claude-code.js';
@@ -69,7 +70,7 @@ function stripImagePlaceholders(text) {
 
 export function cleanPrompt(text) {
   if (typeof text !== 'string') return null;
-  const raw = stripImagePlaceholders(text).trim();
+  const raw = stripSessionContext(stripImagePlaceholders(text));
   if (!raw) return null;
   // 模板：只留 `## My request:` 之后的正文；模板里没有 request 段就是纯附件，整条不算提问
   if (WRAPPER_PREFIX.some((p) => raw.startsWith(p))) {
@@ -81,7 +82,7 @@ export function cleanPrompt(text) {
   if (/^<[a-z_]+>[\s\S]*<\/[a-z_]+>$/i.test(raw)) return null;
   const t = raw.replace(/\s+/g, ' ').trim();
   if (!t) return null;
-  return t.length > 400 ? `${t.slice(0, 400)}…` : t;
+  return excerptEnds(t, 400);
 }
 
 /** message.content 是块数组，文本块的 type 形如 input_text / output_text。 */
@@ -191,7 +192,7 @@ export function actionsFromScript(js) {
       const mm = js.slice(at).match(/^"((?:[^"\\]|\\.)*)"/);
       if (mm) cmd = safeJson(`"${mm[1]}"`) ?? mm[1];
     }
-    if (cmd) out.push({ kind: 'command', value: cmd.slice(0, 80) });
+    if (safeCommand(cmd)) out.push({ kind: 'command', value: cmd.slice(0, 80) });
   }
   for (const f of filesFromPatch(js)) out.push({ kind: 'file', value: f });
   return out;
@@ -208,7 +209,7 @@ export function extractActions(payload) {
   }
   if (payload.type === 'local_shell_call') {
     const cmd = commandText(payload.action?.command);
-    if (cmd) out.push({ kind: 'command', value: cmd.slice(0, 80) });
+    if (safeCommand(cmd)) out.push({ kind: 'command', value: cmd.slice(0, 80) });
     return out;
   }
   const name = payload.name;
@@ -220,7 +221,7 @@ export function extractActions(payload) {
   } else if (name === 'exec_command' || name === 'shell' || name === 'shell_command' || name === 'container.exec' || name === 'local_shell') {
     const args = rawArgs ? safeJson(rawArgs) : null;
     const cmd = args ? commandText(args.cmd ?? args.command) : '';
-    if (cmd) out.push({ kind: 'command', value: cmd.slice(0, 80) });
+    if (safeCommand(cmd)) out.push({ kind: 'command', value: cmd.slice(0, 80) });
   } else if (name === 'apply_patch') {
     let text = rawInput ?? '';
     if (!text && rawArgs) {
@@ -299,6 +300,7 @@ export function collect(dirs, range, cutoffHour, opts = {}) {
       ingest(session, rec, range, cutoffHour, { replies: wantReplies });
     }
     if (wantReplies) flushReply(session, cutoffHour);
+    delete session.pendingTools;
     delete session.pendingReply;
     delete session.lastPromptIndex;
     if (session.prompts.length || session.actions.length) out.push(session);
@@ -381,13 +383,18 @@ export function ingest(session, rec, range, cutoffHour, opts = {}) {
     keepPrompt(session, { index: session.msgIndex, text, ts: rec.timestamp, localDate: localDateOf(rec.timestamp, cutoffHour) }, MAX_PROMPTS_PER_SESSION);
     session.lastPromptIndex = session.msgIndex;
   } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call' || payload.type === 'web_search_call' || payload.type === 'local_shell_call') {
-    for (const a of extractActions(payload)) {
-      if (session.actions.length >= MAX_ACTIONS_PER_SESSION) break;
-      const key = `${a.kind}:${a.value}`;
-      if (session.seen.has(key)) continue; // 同一文件被反复 patch 只记一次
-      session.seen.add(key);
-      session.actions.push({ ...a, index: session.msgIndex, ts: rec.timestamp });
-    }
+    if (!session.pendingReply?.final) session.pendingReply = null;
+    // exec 包装器可能同时调用多个工具，外层成功不能说明其中每个操作都成功。
+    const callId = payload.name === 'exec' ? null : payload.call_id;
+    recordCall(session, extractActions(payload), callId, rec.timestamp, MAX_ACTIONS_PER_SESSION);
+  } else if ((payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') && session.pendingTools?.has(payload.call_id)) {
+    // 只读取标准结果头或结构化退出码，绝不从命令输出正文提取或猜测结果。
+    const raw = payload.output;
+    const record = typeof raw === 'string' ? (raw.length < 65536 && raw.startsWith('{') ? safeJson(raw) : null) : raw;
+    const header = typeof raw === 'string' ? /^(?:Chunk ID: [^\n]*\r?\n)?Wall time: [\d.]+ seconds\r?\nProcess exited with code (-?\d+)\r?\n/.exec(raw) : null;
+    const exit = record?.metadata?.exit_code ?? (header ? Number(header[1]) : null);
+    if (Number.isSafeInteger(exit)) finishCall(session, payload.call_id, exit === 0, exit);
+    else if (typeof raw === 'string' && /^apply_patch verification failed:/.test(raw)) finishCall(session, payload.call_id, false);
   }
 }
 

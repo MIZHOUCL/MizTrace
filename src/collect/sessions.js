@@ -40,6 +40,9 @@ import * as zcode from './providers/zcode.js';
 import * as hermes from './providers/hermes.js';
 import * as vscodeChat from './providers/vscode-chat.js';
 import * as workbuddy from './providers/workbuddy.js';
+import * as copilotCli from './providers/copilot-cli.js';
+import * as kimiCode from './providers/kimi-code.js';
+import { pi, openclaw } from './providers/pi.js';
 import { makeGeneric } from './providers/generic.js';
 
 /** Cline 的两个分支：同一格式、不同插件目录。 */
@@ -83,25 +86,32 @@ export const PROVIDERS = [
   { id: 'aider', name: 'aider', mod: aider, usesRoots: true },
   { id: 'zcode', name: 'Z Code', mod: zcode },
   { id: 'copilot-chat', name: 'VS Code Copilot Chat', mod: vsc('copilot-chat') },
+  { id: 'kimi-code', name: 'Kimi Code', mod: kimiCode },
+  { id: 'copilot-cli', name: 'Copilot CLI', mod: copilotCli },
+  { id: 'pi', name: 'Pi', mod: pi },
+  { id: 'openclaw', name: 'OpenClaw', mod: openclaw },
   // 以下只拿到目录、没拿到会话样例：VS Code 系的按 chatSessions 读，其余目录按通用格式尽力读
   { id: 'antigravity', name: 'Antigravity', mod: vsc('antigravity'), generic: true },
   { id: 'trae', name: 'Trae', mod: vsc('trae'), generic: true },
   { id: 'windsurf', name: 'Windsurf', mod: vsc('windsurf'), generic: true },
-  { id: 'kimi-code', name: 'Kimi Code', mod: makeGeneric('kimi-code'), generic: true },
   { id: 'deepseek', name: 'DeepSeek', mod: makeGeneric('deepseek'), generic: true },
   { id: 'grok-build', name: 'Grok Build', mod: makeGeneric('grok-build'), generic: true },
-  { id: 'copilot-cli', name: 'Copilot CLI', mod: makeGeneric('copilot-cli'), generic: true },
   { id: 'codebuddy', name: 'CodeBuddy', mod: claudeLike('codebuddy'), generic: true },
   { id: 'workbuddy', name: 'WorkBuddy', mod: workbuddy },
   { id: 'hermes', name: 'Hermes Agent', mod: hermes, generic: true },
   { id: 'goose', name: 'Goose', mod: makeGeneric('goose'), generic: true },
   { id: 'crush', name: 'Crush', mod: makeGeneric('crush'), generic: true },
 ];
+export function enabledSessionDirs(cfg) {
+  const disabled = new Set(cfg.sessions?.disabledProviders ?? []);
+  return Object.fromEntries(Object.entries(cfg.sessionDirs ?? {}).filter(([id]) => !disabled.has(id)));
+}
+
 export const PROVIDER_NAMES = Object.fromEntries(PROVIDERS.map((p) => [p.id, p.name]));
 
 function dirsFor(p, sessionDirs, roots) {
   if (p.usesRoots) return roots ?? [];
-  return sessionDirs?.[p.id] ?? [];
+  return Array.isArray(sessionDirs?.[p.id]) ? sessionDirs[p.id].filter(d => typeof d === 'string' && d) : [];
 }
 
 /**
@@ -109,7 +119,7 @@ function dirsFor(p, sessionDirs, roots) {
  * @param {Record<string,string[]>} sessionDirs provider id -> 目录列表
  * @param {{startUtc:string,endUtc:string}} range
  * @param {number} cutoffHour
- * @param {{replies?:boolean, roots?:string[]}} [opts] replies=false 时不记助手回复；roots 给在项目目录里找文件的适配器
+ * @param {{replies?:boolean, roots?:string[], disabledProviders?:string[]}} [opts] replies=false 时不记助手回复；roots 给在项目目录里找文件的适配器
  * @returns {{sessions:SessionActivity[], report:{id:string,name:string,status:string,count:number,generic?:boolean,error?:string}[]}}
  */
 export function collectSessions(sessionDirs, range, cutoffHour, opts = {}) {
@@ -118,13 +128,16 @@ export function collectSessions(sessionDirs, range, cutoffHour, opts = {}) {
   for (const p of PROVIDERS) {
     const dirs = dirsFor(p, sessionDirs, opts.roots);
     const base = { id: p.id, name: p.name, ...(p.generic ? { generic: true } : {}) };
-    if (!dirs.length || !p.mod.detect(dirs)) {
-      report.push({ ...base, status: 'absent', count: 0 });
-      continue;
-    }
     try {
+      if (!dirs.length || opts.disabledProviders?.includes(p.id) || !p.mod.detect(dirs)) {
+        report.push({ ...base, status: 'absent', count: 0 });
+        continue;
+      }
       const found = p.mod.collect(dirs, range, cutoffHour, { replies: opts.replies });
-      for (const s of found) s.replies ??= [];
+      for (const s of found) {
+        if (opts.replies === false) s.replies = [];
+        else s.replies ??= [];
+      }
       sessions.push(...found);
       report.push({ ...base, status: 'ok', count: found.length });
     } catch (err) {

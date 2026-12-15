@@ -7,6 +7,7 @@ import { keepPrompt } from '../signals.js';
 import path from 'node:path';
 import { inRange, localDateOf } from '../../time.js';
 import { cleanPrompt, cleanReply } from './claude-code.js';
+import { safeAction } from './tool-status.js';
 
 export const MAX_PROMPTS_PER_SESSION = 50;
 export const MAX_ACTIONS_PER_SESSION = 200;
@@ -35,16 +36,17 @@ export function pushPrompt(s, text, ts, range, cutoffHour, opts = {}) {
 
 /** 回复：一轮里可能有好几段，只留最后一段。 */
 export function pushReply(s, text, ts, range, opts = {}) {
-  if (opts.replies === false) return;
   const t = cleanReply(text);
   if (!t || !ts || !inRange(ts, range.startUtc, range.endUtc)) return;
+  // 关闭回复后只保留序号位置，后面的提问和动作仍指向同一份证据。
+  if (opts.replies === false) { s._n += 1; return; }
   const index = touch(s, ts);
   s._pending = { index, text: t, ts };
 }
 
 export function pushAction(s, kind, value, ts, range) {
   const v = String(value ?? '').trim();
-  if (!v || !ts || !inRange(ts, range.startUtc, range.endUtc)) return;
+  if (!v || !ts || !inRange(ts, range.startUtc, range.endUtc) || !safeAction(kind, v)) return;
   const key = `${kind}:${v}`;
   if (s._seen.has(key) || s.actions.length >= MAX_ACTIONS_PER_SESSION) return;
   s._seen.add(key);
@@ -161,6 +163,6 @@ export function textOf(content) {
     const parts = content.map((b) => (typeof b === 'string' ? b : isTextBlock(b) ? b.text : null)).filter(Boolean);
     return parts.length ? parts.join('\n') : null;
   }
-  if (content && typeof content === 'object' && typeof content.text === 'string') return content.text;
+  if (isTextBlock(content)) return content.text;
   return null;
 }

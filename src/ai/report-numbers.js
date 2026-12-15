@@ -39,3 +39,20 @@ export function unsupportedReportNumbers(value, evidence, refs = []) {
   const supported = new Set(reportNumbers(evidence, refs));
   return [...new Set(reportNumbers(value, refs).filter((n) => !supported.has(n)))];
 }
+
+// 日记允许时间线、工单号和自然措辞。只核对带有明确单位的量，不把编号或“下一步”当作业绩数字。
+export function diaryMeasures(text) {
+  const normalized = String(text).normalize('NFKC').toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1')
+    .replace(/百分之\s*(\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+)/gu, '$1%');
+  const measures = [];
+  const pattern = /([+-]?\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+)\s*(%|毫秒|分钟|小时|秒|万元|元|天|个|项|种|次|条|份|组|笔|台|轮|家|套|页|批|处|件|(?:ms|seconds?|minutes?|hours?|days?|tests?|cases?|times?|percent)\b)/gu;
+  for (const [, raw, unit] of normalized.matchAll(pattern)) {
+    const number = /^[零〇一二两三四五六七八九十百千万亿]/.test(raw) ? chineseNumber(raw) : raw;
+    // “一次”“一项”“一天”经常用作泛指，不能据此删掉整段话。
+    if (raw === '一' && !['%', '小时', '秒', '毫秒', '分钟', '元', '万元'].includes(unit)) continue;
+    const quantity = Number.isFinite(Number(number)) ? String(Number(number)) : number;
+    const label = unit === 'percent' ? '%' : unit === 'ms' ? unit : unit.replace(/s$/, '');
+    measures.push(quantity + label);
+  }
+  return measures;
+}

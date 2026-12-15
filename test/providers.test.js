@@ -38,6 +38,17 @@ test('claude-code: harness 注入的内容不算用户输入', () => {
   assert.equal(cc.cleanPrompt('真实输入'), '真实输入');
 });
 
+test('带属性的系统提醒会被移除，混排或截断时保留真正的提问', () => {
+  const reminder = '<system-reminder data-role="additional-data">\n<current_time>08:30</current_time>\n</system-reminder>';
+  for (const clean of [cc.cleanPrompt, codex.cleanPrompt]) {
+    assert.equal(clean(reminder), null);
+    assert.equal(clean(reminder + '核对借阅记录' + reminder + '和到期提醒'), '核对借阅记录 和到期提醒');
+    assert.equal(clean('处理续借 <system-reminder data-role="additional-data"><current_time>…'), '处理续借');
+    assert.equal(clean('处理续借 <system-reminder data-'), '处理续借');
+    assert.equal(clean('保留 <book>书单</book> 里的正文'), '保留 <book>书单</book> 里的正文');
+  }
+});
+
 test('claude-code: 只从写类工具取文件，Read/Grep 忽略', () => {
   const actions = cc.extractActions({
     content: [

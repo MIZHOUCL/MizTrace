@@ -8,8 +8,9 @@
  */
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { actionLabel } from './collect/providers/tool-status.js';
 import { localDateOf } from './time.js';
-import { evidenceExists } from './db.js';
+import { evidenceExists, getDayState } from './db.js';
 import { outlineText } from './collect/outline.js';
 import { isSensitiveName, isWorkLike } from './collect/files.js';
 
@@ -18,6 +19,12 @@ export function parseSourceId(sourceId) {
   const i = sourceId.indexOf(':');
   if (i < 0) return null;
   return { sourceType: sourceId.slice(0, i), sourceRef: sourceId.slice(i + 1) };
+}
+
+// 补充说明已经保存在 day_state 中。只在当天建立临时索引，不额外保存被编辑或删除的旧文本。
+export function hintSourceId(localDate, key, hint) {
+  const hash = createHash('sha256').update(JSON.stringify([localDate, key, hint])).digest('hex');
+  return sourceId('hint', hash);
 }
 
 export function sourceId(sourceType, sourceRef) {
@@ -230,7 +237,7 @@ export function evidenceFromSession(session, projectId, cutoffHour) {
       occurred_at: a.ts,
       local_date: localDateOf(a.ts, cutoffHour),
       level: 'L1',
-      excerpt: `${a.kind}: ${a.value}`,
+      excerpt: `${a.kind}: ${actionLabel(a)}`,
     });
   }
   return rows;
@@ -449,11 +456,23 @@ function baseName(p) {
 export function validateReferences(db, facts, localDates) {
   const missing = [];
   let downgraded = 0;
+  let hints;
+  const validHint = sid => {
+    if (!hints) {
+      hints = new Set();
+      for (const date of Array.isArray(localDates) ? localDates : [localDates]) {
+        for (const [key, hint] of Object.entries(getDayState(db, date).hints)) hints.add(hintSourceId(date, key, hint));
+      }
+    }
+    return hints.has(sid);
+  };
   for (const f of facts) {
     const bad = [];
     for (const sid of f.source_ids) {
       const parsed = parseSourceId(sid);
-      if (!parsed || !evidenceExists(db, parsed.sourceType, parsed.sourceRef, localDates)) bad.push(sid);
+      if (parsed?.sourceType === 'hint') {
+        if (!validHint(sid)) bad.push(sid);
+      } else if (!parsed || !evidenceExists(db, parsed.sourceType, parsed.sourceRef, localDates)) bad.push(sid);
     }
     if (bad.length) {
       f.confidence = 'unverified';

@@ -1,6 +1,6 @@
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { candidateRoots } from '../setup.js';
-import { detectProviders } from '../collect/sessions.js';
+import { detectProviders, enabledSessionDirs } from '../collect/sessions.js';
 import { detectBrowsers } from '../collect/browser.js';
 import { detectShell } from '../collect/shell.js';
 import { findWorkingCopies, svnAvailable } from '../collect/svn.js';
@@ -9,7 +9,7 @@ import { findWorkingCopies, svnAvailable } from '../collect/svn.js';
 if (!isMainThread) {
   const cfg = workerData;
   parentPort.postMessage({
-    candidates: candidateRoots({ sessionDirs: cfg.sessionDirs, cwd: process.cwd(), roots: cfg.rootsConfigured ? cfg.roots : [] }),
+    candidates: candidateRoots({ sessionDirs: enabledSessionDirs(cfg), cwd: process.cwd(), roots: cfg.rootsConfigured ? cfg.roots : [] }),
     providers: detectProviders(cfg.sessionDirs, cfg.roots),
     browsers: detectBrowsers().map((b) => ({ id: b.id, name: b.name, kind: b.kind, profiles: b.profiles.map((p) => ({ profile: p.profile, readable: p.readable, error: p.error })) })),
     shell: detectShell(cfg),
@@ -22,7 +22,7 @@ export function sourceDiscovery({ ttl = 300_000, timeout = 15_000, workerFactory
   return {
     get(cfg, refresh = false) {
       // AI 凭据不需要进入探测线程，也不影响缓存。
-      const input = { roots: cfg.roots, rootsConfigured: cfg.rootsConfigured, sessionDirs: cfg.sessionDirs, shell: cfg.shell, svn: cfg.svn };
+      const input = { roots: cfg.roots, rootsConfigured: cfg.rootsConfigured, sessionDirs: cfg.sessionDirs, sessions: cfg.sessions, shell: cfg.shell, svn: cfg.svn };
       const key = JSON.stringify(input);
       if (pending) return pending.then(() => this.get(cfg, refresh && cache?.key !== key));
       if (!refresh && cache?.key === key && Date.now() - cache.at < ttl) return Promise.resolve(cache.value);

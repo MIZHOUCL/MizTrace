@@ -19,10 +19,11 @@ import { saveConfig, maskConfig, mergeAiConfig, mergeBrowserConfig, mergeShellCo
 import { dayRange, todayLocalDate, utcOffsetLabel, hhmm } from '../time.js';
 import { openDb, getDayState, setOverrides, setHint, setNotes, setDraft, logAiRun, aiUsageToday, MAX_NOTE_ENTRIES } from '../db.js';
 import { addImage, removeImage, ALLOWED_MIME, MAX_IMAGE_BYTES } from '../notes.js';
+import { PROVIDER_NAMES } from '../collect/sessions.js';
 import { buildDay, saveJournal } from '../day.js';
 import { validateReferences } from '../facts.js';
 import { journalFromModules, allFacts, renderJournalMarkdown, stripAnnotations } from '../journal.js';
-import { buildPrompt, writeWithAI, SecretsFoundError, assertOutboundAllowed, disclosure } from '../ai/write.js';
+import { buildPrompt, diaryMessage, writeWithAI, SecretsFoundError, assertOutboundAllowed, disclosure } from '../ai/write.js';
 import { testConnection } from '../ai/provider.js';
 import { scrubSecrets } from '../ai/redact.js';
 import { installShellHook } from '../collect/shell.js';
@@ -212,6 +213,9 @@ export function applyConfigPatch(cfg, body) {
   }
   if (body.sessions && typeof body.sessions === 'object') {
     cfg.sessions = { ...cfg.sessions };
+    if (Array.isArray(body.sessions.disabledProviders)) {
+      cfg.sessions.disabledProviders = [...new Set(body.sessions.disabledProviders.filter(id => typeof id === 'string' && Object.hasOwn(PROVIDER_NAMES, id)))];
+    }
     if (typeof body.sessions.replies === 'boolean') cfg.sessions.replies = body.sessions.replies;
   }
   if (body.browser && typeof body.browser === 'object') {
@@ -256,7 +260,15 @@ export async function startServer(opts) {
 
   const reportPreviews = new Map(), reportJobs = new Map();
   let reportTask = null;
-  const reportAiSignature = () => crypto.createHash('sha256').update(JSON.stringify([cfg.ai?.baseUrl, cfg.ai?.model, cfg.ai?.protocol, cfg.ai?.apiKey])).digest('hex');
+  const aiSignature = () => crypto.createHash('sha256').update(JSON.stringify([cfg.ai?.baseUrl, cfg.ai?.model, cfg.ai?.protocol, cfg.ai?.apiKey])).digest('hex');
+  // 只缓存短期随机凭据和校验值，避免将日记正文、原图或模型密钥保存在预览缓存中。
+  const diaryPreviews = new Map();
+  function diarySignature(prompt, msg) {
+    const hash = crypto.createHash('sha256').update(JSON.stringify([aiSignature(), cfg.ai?.vision === true,
+      prompt.system, prompt.user, prompt.template, prompt.moduleKeys, [...prompt.refMap], prompt.images]));
+    for (const im of msg.images) hash.update(im.mime).update(im.data);
+    return hash.digest('hex');
+  }
   const reportTemplateSignature = (template) => crypto.createHash('sha256').update(JSON.stringify(template)).digest('hex');
   const reportTemplateSettings = () => ({ templates: reportTemplatesOf(cfg), builtinTemplates: REPORT_TEMPLATES,
     template: cfg.reports?.template || 'work', templateRevision: reportTemplateSignature(cfg.reports || {}) });
@@ -287,7 +299,7 @@ export async function startServer(opts) {
       for (const [id, preview] of reportPreviews) if (now - preview.created > 600_000) reportPreviews.delete(id);
       while (reportPreviews.size >= 5) reportPreviews.delete(reportPreviews.keys().next().value);
       const token = crypto.randomBytes(20).toString('hex');
-      reportPreviews.set(token, { prepared, input: { ...prepared.options, sourceIds: body.sourceIds }, created: now, aiSignature: reportAiSignature() });
+      reportPreviews.set(token, { prepared, input: { ...prepared.options, sourceIds: body.sourceIds }, created: now, aiSignature: aiSignature() });
       return { token, options: prepared.options, sources: prepared.chunks, estTokens: prepared.estTokens,
         template: prepared.template, instructions: prepared.instructions, timeoutMs: cfg.ai.timeoutMs,
         estimatedCalls: prepared.estimatedCalls, daysCovered: prepared.daysCovered, warnings: prepared.warnings,
@@ -305,7 +317,7 @@ export async function startServer(opts) {
       const mode = body.mode;
       if (!['ai', 'local'].includes(mode)) throw journalError('生成方式无效');
       if (mode === 'ai') {
-        if (preview.aiSignature !== reportAiSignature()) throw journalError('模型配置在预览后已更改，请重新预览确认发送目标', 409);
+        if (preview.aiSignature !== aiSignature()) throw journalError('模型配置在预览后已更改，请重新预览确认发送目标', 409);
         assertOutboundAllowed(cfg);
         const problems = aiProblems(cfg.ai);
         if (problems.length) throw journalError(`请先在设置中配置模型：${problems.join('、')}`);
@@ -391,6 +403,10 @@ export async function startServer(opts) {
       return workBoard(db, { from: q.get('from'), to: q.get('to'), today: todayLocalDate(cfg.cutoffHour),
         excludeProjects: cfg.excludeProjects, timeZone: cfg.effectiveTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone });
     },
+    async 'POST /api/work-items/query'(q, body) {
+      return workBoard(db, { from: body.from, to: body.to, today: todayLocalDate(cfg.cutoffHour),
+        excludeProjects: cfg.excludeProjects, timeZone: cfg.effectiveTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone }, body.refs);
+    },
     async 'PUT /api/work-items'(q, body) { return saveWorkItem(db, body, cfg); },
     async 'POST /api/work-items/delete'(q, body) { return deleteWorkItem(db, body, cfg); },
     async 'POST /api/work-items/evidence'(q, body) { return workEvidence(db, body, cfg); },
@@ -431,7 +447,7 @@ export async function startServer(opts) {
         ...await discovery.get(cfg, q.get('refresh') === '1'),
         roots: { configured: cfg.rootsConfigured === true, current: cfg.roots },
         fileScan: { enabled: cfg.fileScan?.enabled !== false, outline: cfg.fileScan?.outline !== false },
-        sessions: { replies: cfg.sessions?.replies !== false },
+        sessions: { replies: cfg.sessions?.replies !== false, disabledProviders: cfg.sessions?.disabledProviders ?? [] },
         browser: { enabled: cfg.browser?.enabled === true, only: cfg.browser?.only ?? [], excludeDomains: cfg.browser?.excludeDomains ?? [] },
         ...sourceSettings(),
         disclosure: disclosure(cfg),
@@ -585,7 +601,12 @@ export async function startServer(opts) {
       const prompt = buildPrompt({ localDate, modules: selected, hints: day.dayState.hints, style: cfg.ai?.style, template, lang: langOf(body.lang) });
       const problems = aiProblems(cfg.ai);
       const hintImages = selected.filter((m) => m.items?.some((it) => it.kind === 'image' && it.forKey)).map((m) => m.title);
+      const token = crypto.randomUUID();
+      const msg = diaryMessage(prompt, day.dayState.notes.images, cfg.ai?.vision);
+      while (diaryPreviews.size >= 10) diaryPreviews.delete(diaryPreviews.keys().next().value);
+      diaryPreviews.set(token, { created: Date.now(), signature: diarySignature(prompt, msg) });
       return {
+        token,
         hintImages,
         localDate,
         template: { id: template.id, name: template.name },
@@ -596,6 +617,7 @@ export async function startServer(opts) {
         secretHits: prompt.secretHits,
         hintCount: prompt.hintCount,
         imageCount: prompt.images.length,
+        attachments: msg.images.length ? prompt.images.map(({ id, name, ref }) => ({ id, name, ref })) : [],
         vision: cfg.ai?.vision === true,
         hasStyle: Boolean(String(cfg.ai?.style ?? '').trim()),
         system: prompt.system,
@@ -606,12 +628,15 @@ export async function startServer(opts) {
         managedDevice: cfg.managedDevice === true,
         usage: aiUsageToday(db, localDate),
         dailyLimit: cfg.ai?.dailyLimit ?? 0,
-        disclosure: disclosure(cfg),
+        disclosure: disclosure(cfg, prompt, langOf(body.lang)),
       };
     },
     async 'POST /api/write'(q, body) {
       const localDate = dateOr(body.date, cfg);
       assertOutboundAllowed(cfg);
+      const preview = diaryPreviews.get(body.token);
+      if (!preview || Date.now() - preview.created > 600_000) throw journalError('日记预览已失效，请重新预览后再发送。', 409, 'PREVIEW_EXPIRED');
+      diaryPreviews.delete(body.token);
       const problems = aiProblems(cfg.ai);
       if (problems.length) throw new Error(`模型服务还差：${problems.join('、')}。点右上角「设置」填好再试。`);
       const usage = aiUsageToday(db, localDate);
@@ -619,14 +644,20 @@ export async function startServer(opts) {
       const day = dayOf(localDate);
       const selected = day.modules.filter((m) => m.selected);
       const template = pickTemplate(cfg, body.template);
-      if (body.template && template.id === body.template && cfg.ai.template !== template.id) {
-        cfg.ai.template = template.id; // 记住这次选的模板，下次默认就是它
-        saveConfig(cfg);
-      }
       let res;
       try {
-        res = await writeWithAI(cfg, { localDate, modules: selected, hints: day.dayState.hints, template, images: day.dayState.notes.images, lang: langOf(body.lang) });
+        res = await writeWithAI(cfg, { localDate, modules: selected, hints: day.dayState.hints, template, images: day.dayState.notes.images, lang: langOf(body.lang) }, {
+          beforeSend(prompt, msg) {
+            if (preview.signature !== diarySignature(prompt, msg)) throw journalError('素材、模板或模型设置已变化。尚未发送，请重新预览。', 409, 'PREVIEW_CHANGED');
+            if (body.template && template.id === body.template && cfg.ai.template !== template.id) {
+              cfg.ai.template = template.id;
+              saveConfig(cfg);
+            }
+          },
+          validateFacts: facts => validateReferences(db, facts, localDate),
+        });
       } catch (err) {
+        if (err.code === 'PREVIEW_CHANGED') throw err;
         const r = err.result ?? {};
         logAiRun(db, { localDate, protocol: r.protocol ?? cfg.ai.protocol, model: r.model ?? cfg.ai.model, inputTokens: r.usage?.input, outputTokens: r.usage?.output, latencyMs: r.latencyMs, ok: false, error: err.message });
         if (err instanceof SecretsFoundError) return { blocked: true, hits: err.hits, error: err.message };
@@ -639,9 +670,9 @@ export async function startServer(opts) {
         saveConfig(cfg);
       }
       res.journal.excludedCount = day.modules.length - selected.length;
-      const { downgraded } = validateReferences(db, allFacts(res.journal), localDate);
+      const downgraded = res.omitted;
       const markdown = renderJournalMarkdown(res.journal, { localDate, evidenceIndex: day.evidenceIndex, footer: footerOf(cfg), source: 'ai', lang: langOf(body.lang) });
-      setDraft(db, localDate, markdown, { source: 'ai', usage: res.result.usage, model: res.result.model, latencyMs: res.result.latencyMs, template: template.name });
+      setDraft(db, localDate, markdown, { source: 'ai', downgraded, usage: res.result.usage, model: res.result.model, latencyMs: res.result.latencyMs, template: template.name });
       return { markdown, clean: stripAnnotations(markdown), usage: res.result.usage, model: res.result.model, latencyMs: res.result.latencyMs, downgraded, source: 'ai', template: template.name, retriedWith: res.result.retriedWith ?? null, saveRevision: journalSaveRevision(db, cfg, localDate) };
     },
     async 'POST /api/save'(q, body) {

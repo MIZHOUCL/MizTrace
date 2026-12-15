@@ -1,3 +1,5 @@
+import { excerptEnds } from './collect/signals.js';
+
 /**
  * Markdown 渲染：每条要点带 [^evN] 脚注，项目名写成 [[wiki-link]]（ADR-015）。
  * 输出里不含文件正文；助手回复只有每轮截断后的最后一段（ADR-022）。
@@ -41,12 +43,14 @@ export function footnoteLabel(ev) {
     }
     case 'session-reply': {
       const [sid, idx] = ev.source_ref.split('#');
-      return `会话 \`${sid.slice(0, 8)}\` 第 ${idx} 条消息的回复${when ? `（${when}）` : ''}：${defuseMarkdown((ev.excerpt || '').slice(0, 160))}`;
+      return `会话 \`${sid.slice(0, 8)}\` 第 ${idx} 条消息的回复${when ? `（${when}）` : ''}：${defuseMarkdown(excerptEnds(ev.excerpt, 160))}`;
     }
     case 'web': {
       const [title, ...rest] = String(ev.excerpt || '').split('｜');
       return `网页「${defuseMarkdown(title)}」（${defuseMarkdown(ev.path_alias || '')}）${rest.length ? `，${rest.join('，')}` : ''}${when ? `，首次打开 ${when}` : ''}：<${ev.path || ev.source_ref}>`;
     }
+    case 'hint':
+      return '补充说明：' + defuseMarkdown((ev.excerpt || '').slice(0, 200));
     case 'note': {
       // source_ref 是 `日期#条目 id`；脚注里只显示日期那一半，条目 id 只为唯一性存在
       const day = String(ev.source_ref ?? '').split('#')[0];

@@ -351,10 +351,13 @@ export function renderReport(prepared, facts, review) {
 
 export function localReport(prepared, { aiFallback = false } = {}) {
   const { options } = prepared;
-  const title = `${options.start} ~ ${options.end} ${options.kind === 'week' ? '周报' : '月报'} · 资料整理版`;
-  const notice = aiFallback ? '未能获得可采用的 AI 内容，已保留原文供整理。' : '已按日期汇集所选素材，未调用 AI，也未执行模板提示词。';
-  const lines = [`# ${title}`, '', `> ${notice}这是供编辑的素材汇编，请整理后再分享。`, ''];
-  lines.push('## 待整理的原始素材', '');
+  const L = (zh, en) => options.lang === 'en' ? en : zh;
+  const kind = options.kind === 'week' ? L('周报', 'Weekly report') : L('月报', 'Monthly report');
+  const title = `${options.start} ~ ${options.end} ${kind} · ${L('资料整理版', 'Source draft')}`;
+  const notice = aiFallback ? L('未能获得可采用的 AI 内容，已保留原文供整理。', 'AI writing did not finish. The original sources are included below. ')
+    : L('已按日期汇集所选素材，未调用 AI，也未执行模板提示词。', 'Selected sources are grouped by date. No model or template prompts were used. ');
+  const lines = ['# ' + title, '', '> ' + notice + L('这是供编辑的素材汇编，请整理后再分享。', 'Edit this draft before sharing.'), ''];
+  lines.push(L('## 待整理的原始素材', '## Selected sources'), '');
   for (const s of prepared.chunks) lines.push(`### [${s.ref.toUpperCase()}] ${s.date} · ${defuseMarkdown(squish(s.title))}`, '', ...s.content.split('\n').map((line) => `> ${line}`), '');
   return { title, markdown: lines.join('\n'), metadata: { source: 'local', quality: 'source-draft', template: prepared.template, instructions: prepared.instructions, sources: prepared.chunks, daysCovered: prepared.daysCovered, edited: false } };
 }

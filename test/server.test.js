@@ -236,3 +236,75 @@ test('活动接口只读已保存手记，补记凌晨时间遵守日界，删�
     assert.equal((await (await call('GET', url)).json()).totals.eventCount, 0);
   } finally { await srv.close(); fs.rmSync(dir, { recursive: true, force: true }); delete process.env.MIZTRACE_DATA_DIR; }
 });
+
+test('日记只发送确认过的内容，拒绝变更和重复请求。略过错引、重复项，保留极简概览和上一份草稿', { skip: SKIP }, async () => {
+  const requests = [];
+  let output = { overview: [
+    { text: '我在手机上复测了续借。', refs: ['e1'] },
+    { text: '已经上线。', refs: ['e1', 'e99'] },
+    '没有引用的结论',
+  ], entries: [{ topic: '续借', text: '我在手机上复测了续借', refs: ['e1'] }] };
+  const model = http.createServer(async (req, res) => {
+    let data = '';
+    req.setEncoding('utf8');
+    for await (const chunk of req) data += chunk;
+    requests.push(JSON.parse(data));
+    res.end(JSON.stringify({ model: 'demo', choices: [{ message: { content: JSON.stringify(output) } }] }));
+  });
+  await new Promise(resolve => model.listen(0, '127.0.0.1', resolve));
+  const { srv, call, dir, cfg } = await boot({ fileScan: { enabled: false }, ai: { ...DEFAULTS.ai, baseUrl: 'http://127.0.0.1:' + model.address().port + '/v1', apiKey: 'illustration-only', model: 'demo' } });
+  try {
+    const date = '2026-08-12';
+    const preview = async () => (await call('POST', '/api/write/preview', { date })).json();
+    const write = (p, extra = {}) => call('POST', '/api/write', { date, token: p.token, ...extra });
+    await call('POST', '/api/day/note', { date, text: '补充续借用例', time: '13:30' });
+    const first = await preview();
+    assert.ok(first.token && !JSON.stringify(first).includes(cfg.ai.apiKey));
+    assert.deepEqual(first.disclosure.includes, ['手记']);
+    const english = await (await call('POST', '/api/write/preview', { date, lang: 'en' })).json();
+    assert.deepEqual(english.disclosure.includes, ['Notes']);
+    const key = first.modules[0].key;
+    await call('POST', '/api/day/hint', { date, key, hint: '我在手机上复测了续借。' });
+    assert.equal((await write(first)).status, 409);
+    const changeModel = await preview();
+    cfg.ai.model = 'another-model';
+    assert.equal((await write(changeModel)).status, 409);
+    assert.equal((await write(await preview(), { lang: 'en' })).status, 409);
+    assert.equal((await write(await preview(), { template: 'brief' })).status, 409);
+    const changeVision = await preview();
+    cfg.ai.vision = true;
+    assert.equal((await write(changeVision)).status, 409);
+    await call('POST', '/api/day/image', { date, name: 'cover.png', mime: 'image/png', data: Buffer.from('demo').toString('base64') });
+    await call('POST', '/api/day/note', { date, text: '另一本书的封面', time: '15:40' });
+    const picture = await preview();
+    assert.deepEqual(picture.attachments.map(im => im.name), ['cover.png']);
+    assert.ok(picture.disclosure.includes.includes('图片原图和文件名'));
+    fs.writeFileSync(path.join(dir, 'notes', date, picture.attachments[0].id + '.png'), 'new content');
+    assert.equal((await write(picture)).status, 409);
+    const checkSelection = await preview();
+    await call('POST', '/api/day/override', { date, key: picture.modules.find(m => m.key !== key).key, selected: false });
+    assert.equal((await write(checkSelection)).status, 409);
+    assert.equal(requests.length, 0);
+    const last = await preview();
+    assert.deepEqual(last.attachments, []);
+    assert.deepEqual(last.disclosure.includes, ['补充说明', '手记']);
+    assert.doesNotMatch(last.user, /封面|cover\.png/);
+    const good = await (await write(last)).json();
+    assert.deepEqual(requests[0].messages.map(m => m.content), [last.system, last.user]);
+    assert.match(good.markdown, /补充说明：我在手机上复测了续借/);
+    assert.equal(good.downgraded, 2);
+    assert.equal(good.clean, '# 2026-08-12\n\n## 今日概览\n\n- 我在手机上复测了续借。\n');
+    assert.equal((await write(last)).status, 409);
+    output = { entries: [{ text: '未核实的结论', refs: ['e1000'] }] };
+    const invalid = await write(await preview());
+    assert.match((await invalid.json()).error, /原草稿已保留/);
+    const day = await (await call('GET', '/api/day?date=' + date)).json();
+    assert.equal(day.draft.clean, good.clean);
+    assert.equal(requests.length, 2);
+  } finally {
+    await srv.close();
+    await new Promise(resolve => model.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+    delete process.env.MIZTRACE_DATA_DIR;
+  }
+});

@@ -1,6 +1,6 @@
 /**
- * 通用适配器：给那些**没有拿到样例文件**的工具用 —— Kimi Code、DeepSeek 的编码工具、Z Code、Grok Build、
- * Antigravity、Windsurf、Copilot CLI、Trae……它们大多也把对话存成 JSON / JSONL，
+ * 通用适配器：给那些**没有拿到样例文件**的工具用 —— DeepSeek 的编码工具、Grok Build、
+ * Antigravity、Windsurf、Trae……它们大多也把对话存成 JSON / JSONL，
  * 消息里总有 role / type 说明是谁说的、content / text 是内容、timestamp / ts / time 是时间。
  *
  * 这不是猜格式：认不出 role + 文本 + 时间三样齐全的记录就什么都不记；认出来的按「通用格式」标出来，
@@ -95,7 +95,7 @@ export function parseFile(file, text, range, cutoffHour, opts = {}, providerId =
     if (m.role === 'user') pushPrompt(s, m.text, ts, range, cutoffHour, opts);
     else pushReply(s, m.text, ts, range, opts);
   }
-  if (!s.prompts.length && mtime && msgs.some((m) => m.role === 'user')) {
+  if (!s.prompts.length && !last && mtime && msgs.some((m) => m.role === 'user')) {
     // 整个文件都没有时间戳：只有当文件本身是今天改的，才把提问按文件时间记下（总比丢掉强，但标为同一时刻）
     for (const m of msgs) if (m.role === 'user') pushPrompt(s, m.text, mtime, range, cutoffHour, opts);
   }

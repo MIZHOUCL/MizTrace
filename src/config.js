@@ -78,7 +78,9 @@ export function defaultSessionDirs(opts = {}) {
     antigravity: [userDir('Antigravity IDE'), userDir('Antigravity'), P.join(home, '.gemini', 'antigravity-ide', 'conversations'), P.join(home, '.gemini', 'antigravity', 'conversations')],
     trae: [userDir('Trae'), userDir('TRAE SOLO'), userDir('Trae CN')],
     windsurf: [userDir('Windsurf'), P.join(home, '.codeium', 'windsurf')],
-    'kimi-code': dotAndApp('.kimi', 'kimi'),
+    'kimi-code': [...dotAndApp('.kimi', 'kimi'), env.KIMI_CODE_HOME || P.join(home, '.kimi-code')],
+    pi: [P.join(env.PI_CODING_AGENT_DIR || P.join(home, '.pi', 'agent'), 'sessions')],
+    openclaw: [P.join(env.OPENCLAW_STATE_DIR || P.join(home, '.openclaw'), 'agents')],
     deepseek: dotAndApp('.deepseek', 'deepseek'),
     'grok-build': [P.join(home, '.grok'), P.join(home, '.grokbuild'), P.join(home, '.grok-build')],
     'copilot-cli': [P.join(home, '.copilot')],
@@ -119,8 +121,9 @@ export const DEFAULTS = {
     /** 读文档大纲：docx 标题层级、xlsx 工作表名、pptx 每页标题、md 标题。只读结构，不读正文。 */
     outline: true,
   },
-  /** AI 会话采集。replies = 除了你的提问，也记下 AI 工具每一轮的最终回复（截前 300 字），用来知道它实际做了什么。 */
+  /** AI 会话采集。replies = 除了你的提问，也记下 AI 工具每一轮的最终回复（长回复保留首尾共 300 字）。 */
   sessions: {
+    disabledProviders: ['pi', 'openclaw'],
     replies: true,
   },
   /**
@@ -314,7 +317,11 @@ export function loadConfig() {
     }
   }
   const cfg = { ...DEFAULTS, ...onDisk };
-  cfg.sessionDirs = { ...defaultSessionDirs(), ...(onDisk.sessionDirs || {}) };
+  const defaults = defaultSessionDirs();
+  cfg.sessionDirs = { ...defaults, ...(onDisk.sessionDirs || {}) };
+  // 仅迁移原样保存的旧默认值。显式清空或自定义的路径保持原样。
+  const kimi = defaults['kimi-code'];
+  if (JSON.stringify(cfg.sessionDirs['kimi-code']) === JSON.stringify(kimi.slice(0, -1))) cfg.sessionDirs['kimi-code'] = kimi;
   cfg.ai = { ...DEFAULTS.ai, ...(onDisk.ai || {}) };
   delete cfg.ai.enabled;
   // 2000 是老版本写进配置文件的默认值，中文两层日记经常写不完就被截断；带思考的模型更是一个字都出不来。抬到新默认。
@@ -324,6 +331,7 @@ export function loadConfig() {
   cfg.ai.timeoutVersion = 1;
   cfg.fileScan = { ...DEFAULTS.fileScan, ...(onDisk.fileScan || {}) };
   cfg.sessions = { ...DEFAULTS.sessions, ...(onDisk.sessions || {}) };
+  if (!Array.isArray(cfg.sessions.disabledProviders)) cfg.sessions.disabledProviders = DEFAULTS.sessions.disabledProviders;
   cfg.browser = { ...DEFAULTS.browser, ...(onDisk.browser || {}) };
   cfg.shell = { ...DEFAULTS.shell, ...(onDisk.shell || {}) };
   cfg.svn = { ...DEFAULTS.svn, ...(onDisk.svn || {}) };
