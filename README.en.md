@@ -1,7 +1,7 @@
 <p align="center"><img src="./web/logo.png" width="84" alt="MizTrace"></p>
 <h1 align="center">MizTrace</h1>
 <p align="center">Turn AI conversations, document changes and your own notes into a daily update you can check against the original records.</p>
-<p align="center"><a href="https://github.com/MIZHOUCL/MizTrace/releases/latest/download/MizTrace-Windows-x64-Setup.exe"><b>Download for Windows</b></a> · <a href="./docs/桌面打包与发布.md#免费在自己的-mac-上使用">macOS guide (中文)</a> · <a href="https://github.com/MIZHOUCL/MizTrace/releases">Releases</a> · <a href="./README.md">简体中文</a></p>
+<p align="center"><a href="https://github.com/MIZHOUCL/MizTrace/releases/latest/download/MizTrace-Windows-x64-Setup.exe"><b>Download for Windows</b></a> · <a href="https://github.com/MIZHOUCL/MizTrace/releases/latest/download/MizTrace-macOS-arm64.dmg"><b>Download for Mac Apple Silicon</b></a> · <a href="https://github.com/MIZHOUCL/MizTrace/releases/latest/download/MizTrace-macOS-x64.dmg"><b>Download for Mac Intel</b></a> · <a href="./docs/桌面打包与发布.md#下载和安装-mac-版">Mac installation guide (中文)</a> · <a href="https://github.com/MIZHOUCL/MizTrace/releases">Releases</a> · <a href="./README.md">简体中文</a></p>
 
 You spent the morning weighing options with an AI assistant, updated a spreadsheet after lunch and made a decision in a meeting. By the time you sit down to write your daily update, you have to dig through several conversations to remember what you chose and why.
 

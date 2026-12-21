@@ -20,18 +20,18 @@ concurrency:
 jobs:
   build:
     env:
-      # 标签发行不能把未签名预览包上传到正式下载入口。
-      MIZTRACE_REQUIRE_MAC_SIGNING: ${{ startsWith(github.ref, 'refs/tags/') && '1' || '0' }}
+      # 正式签名是可选的。未配置 Developer ID 时，Forge 使用 ad-hoc 签名生成预览包。
+      MIZTRACE_REQUIRE_MAC_SIGNING: ${{ startsWith(github.ref, 'refs/tags/') && vars.MIZTRACE_RELEASE_MACOS == 'true' && '1' || '0' }}
     strategy:
       fail-fast: false
       matrix:
-        # 默认只发行 Windows，避免没有 Apple 付费证书时阻断 Windows 更新。
-        # 手动预览可勾选 Mac；正式标签须先设置仓库变量 MIZTRACE_RELEASE_MACOS=true。
+        # 正式标签始终构建 Windows、Apple Silicon Mac 和 Intel Mac。
+        # 手动运行可勾选 Mac 生成仅供 Actions 下载的预览包。
         include: >-
           ${{ fromJSON(
             (
               (github.event_name == 'workflow_dispatch' && inputs.include_macos) ||
-              (github.event_name == 'push' && vars.MIZTRACE_RELEASE_MACOS == 'true')
+              (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
             ) &&
             '[{"os":"windows-latest","platform":"win32","arch":"x64"},{"os":"macos-15","platform":"darwin","arch":"arm64"},{"os":"macos-15-intel","platform":"darwin","arch":"x64"}]' ||
             '[{"os":"windows-latest","platform":"win32","arch":"x64"}]'
@@ -62,7 +62,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         shell: bash
         run: |
-          node -e "const fs = require('node:fs'); const config = require('./desktop/macos-signing.cjs').macSigningConfig(); if (config.osxSign && !process.env.MAC_CERT_P12) throw Error('GitHub macOS 构建缺少 MAC_CERT_P12，请上传 Developer ID Application 证书。'); fs.appendFileSync(process.env.GITHUB_OUTPUT, 'enabled=' + Boolean(config.osxSign) + '\n');"
+          node -e "const fs = require('node:fs'); const config = require('./desktop/macos-signing.cjs').macSigningConfig(); const signed = Boolean(config.osxSign && config.osxSign.identity !== '-'); if (signed && !process.env.MAC_CERT_P12) throw Error('GitHub macOS 构建缺少 MAC_CERT_P12，请上传 Developer ID Application 证书。'); fs.appendFileSync(process.env.GITHUB_OUTPUT, 'enabled=' + signed + '\n');"
       - name: Test core
         run: npm test
       - name: Install desktop dependencies
@@ -75,7 +75,7 @@ jobs:
         shell: bash
         run: |
           if [[ -z "$MAC_CERT_P12" ]]; then
-            echo "No Developer ID configured: building an unsigned preview without in-app installation support."
+            echo "No Developer ID configured: building an ad-hoc-signed preview. Gatekeeper approval is required and in-app updates are disabled."
             exit 0
           fi
           KEYCHAIN_PATH="$RUNNER_TEMP/miztrace-signing.keychain-db"
@@ -115,7 +115,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     concurrency:

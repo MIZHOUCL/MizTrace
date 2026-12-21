@@ -1,7 +1,7 @@
 <p align="center"><img src="./web/logo.png" width="84" alt="MizTrace"></p>
 <h1 align="center">MizTrace · 觅迹</h1>
 <p align="center">把 AI 对话、文档改动和随手记下的决定，整理成一份有据可查的日报。</p>
-<p align="center"><a href="https://github.com/MIZHOUCL/MizTrace/releases/latest/download/MizTrace-Windows-x64-Setup.exe"><b>下载 Windows 版</b></a> · <a href="./docs/桌面打包与发布.md#免费在自己的-mac-上使用">macOS 使用指南</a> · <a href="https://github.com/MIZHOUCL/MizTrace/releases">更新记录</a> · <a href="./README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/MIZHOUCL/MizTrace/releases/latest/download/MizTrace-Windows-x64-Setup.exe"><b>下载 Windows 版</b></a> · <a href="https://github.com/MIZHOUCL/MizTrace/releases/latest/download/MizTrace-macOS-arm64.dmg"><b>下载 Mac Apple Silicon 版</b></a> · <a href="https://github.com/MIZHOUCL/MizTrace/releases/latest/download/MizTrace-macOS-x64.dmg"><b>下载 Mac Intel 版</b></a> · <a href="./docs/桌面打包与发布.md#下载和安装-mac-版">Mac 安装说明</a> · <a href="https://github.com/MIZHOUCL/MizTrace/releases">更新记录</a> · <a href="./README.en.md">English</a></p>
 
 上午请 AI 比较了几套方案，下午改了表格，会上才定下最终做法。下班前写日报，还得挨个翻对话，回忆哪条建议被采纳、哪件事已经做完。
 

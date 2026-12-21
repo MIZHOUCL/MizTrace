@@ -14,8 +14,11 @@ test('macOS 正式发布缺少签名凭据时失败，不能静默降级为未�
   assert.throws(() => macSigningConfig({ platform: 'darwin', env: { MIZTRACE_REQUIRE_MAC_SIGNING: '1' } }), /正式发布不能使用未签名安装包/);
 });
 
-test('只允许完全未配置凭据的手动构建作为本地预览', () => {
-  assert.deepEqual(macSigningConfig({ platform: 'darwin', env: {} }), {});
+test('没有 Apple 凭据时使用 ad-hoc 签名生成 Mac 预览包', () => {
+  const config = macSigningConfig({ platform: 'darwin', env: {} });
+  assert.equal(config.osxSign.identity, '-');
+  assert.equal(config.osxSign.identityValidation, false);
+  assert.match(config.osxSign.optionsForFile().entitlements, /entitlements\.plist$/);
   for (const key of Object.keys(credentials)) {
     assert.throws(() => macSigningConfig({ platform: 'darwin', env: { [key]: credentials[key] } }), /配置不完整/);
   }
