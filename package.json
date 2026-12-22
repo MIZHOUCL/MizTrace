@@ -1,6 +1,6 @@
 {
   "name": "miztrace",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "MizTrace（觅迹）在本机整理工作记录，帮助你写日记、跟进事项和准备周报。",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",

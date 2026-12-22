@@ -665,6 +665,8 @@ pre.snippet { background: #16202e; color: #d7dbe2; padding: 10px 12px; border-ra
 .update-notes h2 { font-size:18px; }
 .update-progress { width:100%; margin:12px 0; accent-color:#74865c; }
 .update-preference { margin:16px 0 6px; }
+.update-manual { margin:0 0 12px; }
+.update-manual-download { display:inline-block; color:var(--ink); text-decoration:none; }
 
 /* ---------- 活动分布 ---------- */
 .activity-page { width: min(1440px, 100%); margin: 0 auto; padding: 30px 28px 44px; }

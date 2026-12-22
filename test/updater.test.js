@@ -60,6 +60,17 @@ test('检查只获取说明，明确下载后才触发原生更新，重复点�
   native.emit('update-downloaded'); assert.equal(updater.snapshot().phase, 'downloaded');
   await updater.install(); assert.equal(counts().restarts, 1);
 });
+test('原生更新器下载异常隐藏乱码堆栈并标记为可手动下载', async (t) => {
+  const { updater, native } = fixture(t);
+  await updater.check();
+  await updater.download();
+  native.emit('error', new Error('System.AggregateException: System.Net.WebException: System.Net.Sockets.SocketException: connection refused'));
+  const state = updater.snapshot();
+  assert.equal(state.phase, 'error');
+  assert.equal(state.error, '');
+  assert.equal(state.errorCode, 'download-failed');
+  assert.ok(state.release);
+});
 test('未保存编辑阻止重启；下载失败可以重试；偏好持久化', async (t) => {
   const { updater, native, prefs, counts, options } = fixture(t, { restart: async () => false });
   await updater.check(); await updater.download();

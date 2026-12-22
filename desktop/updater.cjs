@@ -35,13 +35,14 @@ function releaseInfo(release, current, platform, arch) {
 function createUpdater({ autoUpdater, version, platform, arch, fetchImpl, preferencesFile, managed = () => false, supportError = () => '', notify = () => {}, restart }) {
   let preferences = { autoCheck: true };
   try { preferences.autoCheck = JSON.parse(fs.readFileSync(preferencesFile, 'utf8')).autoCheck !== false; } catch { /* 首次启动使用默认值 */ }
-  let state = { phase: 'idle', current: version, autoCheck: preferences.autoCheck, release: null, error: '', checkedAt: null, supportError: '' };
+  let state = { phase: 'idle', current: version, autoCheck: preferences.autoCheck, release: null, error: '', errorCode: '', checkedAt: null, supportError: '' };
   let checking, installing = false;
   const busy = () => ['downloading', 'downloaded', 'installing'].includes(state.phase);
   const publish = (patch) => { state = { ...state, ...patch }; notify(snapshot()); return snapshot(); };
   const snapshot = () => ({ ...state, release: state.release ? { ...state.release, feed: undefined } : null, managed: managed() });
-  const fail = (e) => publish({ phase: 'error', error: e.message || String(e) });
-  autoUpdater.on('error', (e) => { if (state.phase === 'downloading') fail(e); });
+  const fail = (e) => publish({ phase: 'error', error: e.message || String(e), errorCode: '' });
+  const failDownload = () => publish({ phase: 'error', error: '', errorCode: 'download-failed' });
+  autoUpdater.on('error', () => { if (state.phase === 'downloading') failDownload(); });
   autoUpdater.on('update-downloaded', () => { if (state.phase === 'downloading') publish({ phase: 'downloaded', error: '' }); });
   autoUpdater.on('update-not-available', () => { if (state.phase === 'downloading') fail(new Error('更新源尚未就绪，请稍后重试。')); });
   return {
@@ -56,7 +57,7 @@ function createUpdater({ autoUpdater, version, platform, arch, fetchImpl, prefer
       if (checking) return checking;
       if (busy()) return snapshot();
       if (managed()) return fail(new Error('受管设备已禁止联网，无法检查更新。'));
-      publish({ phase: 'checking', error: '', release: null });
+      publish({ phase: 'checking', error: '', errorCode: '', release: null });
       checking = (async () => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 15_000);
@@ -81,9 +82,9 @@ function createUpdater({ autoUpdater, version, platform, arch, fetchImpl, prefer
       if (busy() || checking) return snapshot();
       if (unsupported) return publish({ supportError: unsupported, error: unsupported });
       // 原生检查会下载并暂存更新，只在用户点击下载后调用。重复点击不能启动第二次下载。
-      publish({ phase: 'downloading', error: '' });
+      publish({ phase: 'downloading', error: '', errorCode: '' });
       try { autoUpdater.setFeedURL({ url: state.release.feed }); autoUpdater.checkForUpdates(); }
-      catch (e) { return fail(e); }
+      catch { return failDownload(); }
       return snapshot();
     },
     async install() {

@@ -49,6 +49,7 @@ try {
       state: async () => state,
       onOpen: (fn) => { window.__openUpdateMenu = fn; return () => { delete window.__openUpdateMenu; }; },
       onState: (fn) => { listener = fn; return () => { listener = null; }; },
+      simulateDownloadFailure: () => receive({ phase: 'error', errorCode: 'download-failed', error: 'System.Net.Sockets.SocketException: connection refused' }),
       check: async () => receive({ phase: 'available', release: { version: '0.5.0', date: '2026-11-27T08:00:00Z', notes: '## 更新体验验证\n\n- 多目录日记库\n- 更流畅的设置\n\n<script>window.__unsafe = true</script>', bytes: 198000000 } }),
       download: async () => { window.__updateDownloads++; return receive({ phase: 'downloaded' }); },
       install: async () => window.dispatchEvent(new Event('miztrace-before-update', { cancelable: true })) ? receive({ phase: 'installing' }) : receive({ phase: 'downloaded', error: '请先保存当前内容' }),
@@ -130,6 +131,12 @@ try {
   await page.getByRole('button', { name: '重启并更新', exact: true }).click();
   await page.getByText('请先保存当前内容', { exact: true }).waitFor();
   await page.getByRole('button', { name: '稍后重启', exact: true }).click();
+  await page.evaluate(async () => { await window.__openUpdateMenu(); window.miztraceDesktop.updates.simulateDownloadFailure(); });
+  await page.locator('.update-manual-download').waitFor();
+  assert.match(await page.locator('.update-modal').innerText(), /应用内更新下载失败/);
+  assert.doesNotMatch(await page.locator('.update-modal').innerText(), /SocketException|AggregateException/);
+  assert.equal(await page.locator('.update-manual-download').getAttribute('href'), 'https://github.com/MIZHOUCL/MizTrace/releases/tag/v0.5.0');
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
   await editor.press('Control+s');
   await page.getByText('已保存到本机', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('miztrace-before-update', { cancelable: true }))), true);

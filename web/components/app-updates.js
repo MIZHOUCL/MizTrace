@@ -18,6 +18,10 @@ export const AppUpdates = {
     const busy = computed(() => ['checking', 'downloading', 'installing'].includes(state.value?.phase));
     const notes = computed(() => renderMd(state.value?.release?.notes || ''));
     const date = computed(() => state.value?.release?.date ? new Date(state.value.release.date).toLocaleString(lang.value === 'en' ? 'en-US' : 'zh-CN') : '');
+    const errorText = computed(() => localError.value || (state.value?.errorCode === 'download-failed'
+      ? L('应用内更新下载失败。请检查网络、代理或防火墙后重试，也可使用下方链接手动下载安装包。', 'The in-app update download failed. Check your network, proxy, or firewall and retry, or use the link below to download the installer in your browser.')
+      : state.value?.error || ''));
+    const manualDownload = computed(() => !!state.value?.release && (!!state.value.supportError || state.value.errorCode === 'download-failed'));
     const status = computed(() => ({
       idle: L('检查新版本', 'Check for updates'), checking: L('正在检查新版本…', 'Checking for updates…'),
       current: L('当前已是最新已发布版本', 'You have the latest published release'),
@@ -30,7 +34,7 @@ export const AppUpdates = {
     })[state.value?.phase] || '');
     onMounted(() => { if (bridge) { unsubscribe = bridge.onState(receive); unsubscribeOpen = bridge.onOpen(open); action('state'); } });
     onBeforeUnmount(() => { unsubscribe?.(); unsubscribeOpen?.(); });
-    return { L, state, visible, localError, busy, notes, date, status, action };
+    return { L, state, visible, localError, errorText, manualDownload, busy, notes, date, status, action };
   },
   template: `
   <teleport to="body">
@@ -41,8 +45,9 @@ export const AppUpdates = {
       <p class="fine" v-if="state.phase==='current' || state.phase==='no-release'">{{ L('更新以已发布的安装包为准，功能改进会随新版本提供。', 'Updates become available when a new installer version is published.') }}</p>
       <template v-if="state.release"><p class="fine">{{ L('发布日期：', 'Released: ') }}{{ date }}<span v-if="state.release.bytes"> · {{ (state.release.bytes / 1048576).toFixed(1) }} MB</span></p><article class="md update-notes" v-html="notes"></article></template>
       <progress v-if="state.phase === 'downloading' || state.phase === 'checking'" class="update-progress" :aria-label="status"></progress>
-      <p v-if="state.error || localError" class="library-error" role="alert">{{ localError || state.error }}</p>
+      <p v-if="errorText" class="library-error" role="alert">{{ errorText }}</p>
       <p v-if="state.supportError" class="fine">{{ state.supportError }}</p>
+      <p v-if="manualDownload" class="update-manual"><a class="btn update-manual-download" :href="'https://github.com/MIZHOUCL/MizTrace/releases/tag/v' + state.release.version" target="_blank" rel="noopener noreferrer">{{ L('在浏览器中手动下载完整安装包 ↗', 'Download the full installer in your browser ↗') }}</a></p>
       <p v-if="state.managed" class="fine">{{ L('受管设备：已禁止联网检查。', 'Managed device: online update checks are disabled.') }}</p>
       <label class="toggle update-preference"><input type="checkbox" :checked="state.autoCheck" :disabled="state.managed || state.phase==='installing'" @change="action('setAutoCheck', $event.target.checked)"><span>{{ L('打开应用时自动检查更新', 'Check for updates when the app starts') }}</span></label>
       <p class="fine">{{ L('自动检查只读取 GitHub 版本信息，不上传日记。点击下载后，更新会在下次启动时生效；也可下载完成后立即重启。', 'Automatic checks only read GitHub release information. Journals stay local. After you choose to download, the update applies on the next launch, or you can restart immediately once it is ready.') }}</p>
