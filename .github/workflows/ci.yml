@@ -65,11 +65,11 @@ jobs:
           echo "网络边界 OK：出站仅 src/ai，入站仅 src/server"
 
   test-macos:
-    name: test (macos-latest, ${{ matrix.node }})
-    runs-on: macos-latest
+    name: test (macos-15-intel, ${{ matrix.node }})
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false
-      # 减少与原生 DMG、ZIP 检查同时申请的 macOS 托管机器数量。
+      # 常规测试用 Intel，减少对 ARM64 队列的依赖。两种架构的安装包仍由 macos-check.yml 原生验证。
       max-parallel: 1
       matrix:
         node: *node-versions
