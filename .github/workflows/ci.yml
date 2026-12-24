@@ -7,19 +7,19 @@ on:
 
 jobs:
   test:
+    name: test (windows-latest, ${{ matrix.node }})
+    runs-on: windows-latest
     # 双平台是一等公民，任一平台失败即失败
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
         # node:sqlite 在 22.5 加入，但直到 22.13 / 23.4 才不再需要 --experimental-sqlite，
         # 所以 22.13 是真正的下限（22.5 会挂，已在 CI 上验证过）。
-        node: ['22.13', '24', '25']
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
+        node: &node-versions ['22.13', '24', '25']
+    steps: &test-steps
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
 
@@ -63,3 +63,14 @@ jobs:
             echo "AI 模块不允许起服务"; exit 1
           fi
           echo "网络边界 OK：出站仅 src/ai，入站仅 src/server"
+
+  test-macos:
+    name: test (macos-latest, ${{ matrix.node }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      # 减少与原生 DMG、ZIP 检查同时申请的 macOS 托管机器数量。
+      max-parallel: 1
+      matrix:
+        node: *node-versions
+    steps: *test-steps
