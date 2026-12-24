@@ -27,9 +27,12 @@ test('桌面与核心版本一致，构建包包含所有主进程文件', () =>
   assert.equal(root.version, desktop.version);
   assert.equal(lock.version, desktop.version);
   assert.equal(lock.packages[''].version, desktop.version);
-  assert.equal(root.license, 'SEE LICENSE IN LICENSE');
+  assert.equal(root.license, 'MIT');
   assert.equal(desktop.license, root.license);
-  assert.equal(fs.readFileSync(new URL('../desktop/LICENSE', import.meta.url), 'utf8'), fs.readFileSync(new URL('../LICENSE', import.meta.url), 'utf8'));
+  assert.equal(lock.packages[''].license, desktop.license);
+  const license = fs.readFileSync(new URL('../LICENSE', import.meta.url), 'utf8');
+  assert.match(license, /^MIT License\r?\n/);
+  assert.equal(fs.readFileSync(new URL('../desktop/LICENSE', import.meta.url), 'utf8'), license);
   const config = require('../desktop/forge.config.cjs');
   for (const file of ['/main.cjs', '/preload.cjs', '/updater.cjs', '/navigation.cjs', '/paths.cjs', '/package.json', '/LICENSE']) assert.equal(config.packagerConfig.ignore(file), false);
   for (const file of ['/.build/core/test.db', '/out/private.txt', '/icons/miztrace.png']) assert.equal(config.packagerConfig.ignore(file), true);

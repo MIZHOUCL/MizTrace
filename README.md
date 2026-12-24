@@ -7,7 +7,7 @@
 
 **觅迹是一款在本机运行的个人工作日志工具。** 它把不同 AI 工具里的提问、回复摘录和当天的文档改动排在同一条时间线上。在「今日记录」选出相关片段，补一句会议结论，就能让你选的模型按事项提炼出日报初稿。存下来的日记还能用来写周报、跟进跨天的工作，或在几周后找回当时的决定。
 
-**个人自用免费 · 无需注册 · 可离线写日记 · 支持 Markdown 导出**
+**MIT 开源 · 无需注册 · 可离线写日记 · 支持 Markdown 导出**
 
 ![在今日记录中补一条复测手记，查看详情，再把无关活动移出日记](./assets/today-zh.gif)
 
@@ -98,7 +98,7 @@
 <details>
 <summary><b>从源码运行</b> · macOS / Windows</summary>
 
-**macOS 和 Windows** 也能直接运行本地网页。安装 Node.js 24 后执行以下命令，无需安装项目依赖。Mac 桌面预览包与签名说明见[使用指南](./docs/桌面打包与发布.md#免费在自己的-mac-上使用)。
+**macOS 和 Windows** 也能直接运行本地网页。安装 Node.js 24 后执行以下命令，无需安装项目依赖。Mac 桌面预览包与签名说明见[使用指南](./docs/桌面打包与发布.md#在自己的-mac-上开发或构建预览包)。
 
 ```bash
 git clone https://github.com/MIZHOUCL/MizTrace.git
@@ -113,6 +113,6 @@ node bin/miztrace.js ui
 - [linux.do](https://linux.do/) · 交流技术、AI 工具和使用经验的开发者社区。
 - [GitHub Issues](https://github.com/MIZHOUCL/MizTrace/issues) · 反馈使用问题、提出建议，或告诉我们你希望支持哪款 AI 工具。
 
-## 授权
+## 许可证
 
-个人自用免费，包括自己写周报交给公司。企业统一部署、团队共享系统或对外商业服务需另行授权。详见[授权说明](./LICENSING.md)、[LICENSE](./LICENSE) 和[第三方声明](./THIRD_PARTY_NOTICES.md)。
+MizTrace 以 [MIT 许可证](./LICENSE)开源，允许个人和企业免费使用、修改、再分发和商用。分发时请保留版权和许可声明。详见[许可说明](./LICENSING.md)和[第三方声明](./THIRD_PARTY_NOTICES.md)。

@@ -7,7 +7,7 @@ You spent the morning weighing options with an AI assistant, updated a spreadshe
 
 **MizTrace is a personal work journal that runs on your computer.** Open **Today** to see questions and reply excerpts from several AI tools alongside the documents you changed. Pick the relevant records, add a line about the meeting and ask your chosen model to draft an update organized by task. Later, use those entries to prepare a weekly report, pick up an unfinished task or look up a decision from weeks ago.
 
-**Free for personal use · No account required · Offline drafting · Markdown export**
+**Open source under MIT · No account required · Offline drafting · Markdown export**
 
 ![Add a note about a retest, inspect the record and exclude an unrelated activity](./assets/today-en.gif)
 
@@ -98,7 +98,7 @@ If you send a daily update, save a preference like this in **Settings → Writin
 <details>
 <summary><b>Run from source</b> · macOS / Windows</summary>
 
-On **macOS or Windows**, you can also run the local web app with Node.js 24. No project dependencies are required. For a desktop preview on macOS, see the [build and signing guide (中文)](./docs/桌面打包与发布.md#免费在自己的-mac-上使用).
+On **macOS or Windows**, you can also run the local web app with Node.js 24. No project dependencies are required. For a desktop preview on macOS, see the [build and signing guide (中文)](./docs/桌面打包与发布.md#在自己的-mac-上开发或构建预览包).
 
 ```bash
 git clone https://github.com/MIZHOUCL/MizTrace.git
@@ -115,4 +115,4 @@ node bin/miztrace.js ui
 
 ## License
 
-Free for individual use, including preparing your own reports for work. Organization-wide deployments, shared systems and commercial services require a separate license. See [LICENSE](./LICENSE), the [licensing guide (中文)](./LICENSING.md) and [third-party notices](./THIRD_PARTY_NOTICES.md).
+MizTrace is open source under the [MIT License](./LICENSE). Individuals and organizations may use, modify and redistribute it, including commercially. Keep the copyright and license notices when redistributing. See the [licensing guide (中文)](./LICENSING.md) and [third-party notices](./THIRD_PARTY_NOTICES.md).

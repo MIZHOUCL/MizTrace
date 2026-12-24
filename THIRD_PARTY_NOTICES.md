@@ -1,18 +1,7 @@
-# Historical and third-party licenses
+# Third-party notices
 
-The MizTrace personal-use/commercial license applies only to material the
-licensor is entitled to license under it. It does not replace other licenses.
-
-## MizTrace copies and code previously released under MIT
-
-MizTrace v0.5.0 and earlier MIT-licensed copies were distributed with:
-
-Copyright (c) 2026 MIZHOUCL
-
-The complete original notice and permission text are supplied with those earlier
-copies and remain available in their Git history.
-Existing MIT permissions for those copies and independently licensed portions
-remain in effect, including commercial use permitted by MIT.
+MizTrace is available under the [MIT License](./LICENSE). The components and
+materials listed below retain their own copyright notices and licenses.
 
 ## Vue
 
@@ -54,5 +43,4 @@ relicense them.
 
 The comment in `src/ai/redact.js` credits the MIT-licensed
 `brianruggieri/obsidian-daily-digest` project as a reference for redaction rules.
-This attribution is retained; MizTrace's new commercial restrictions do not
-replace any independently applicable MIT permissions for that material.
+The original project retains its MIT license.
